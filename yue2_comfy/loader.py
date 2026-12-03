@@ -9,9 +9,8 @@ beside it, under any file name.
 The config is read from config.json next to the weights when one is there. When
 there is not, the vendored constructors already carry the released architecture
 as their defaults -- checked field by field against both published config.json
-files -- so there is nothing to ship and nothing to keep in sync. Either way the
-real check is load_state_dict(strict=True): a wrong config gives a loud tensor
-mismatch, never a quiet wrong answer.
+files. A single-file repack supplies its depth through the layer names in its
+header. The tensors are still loaded with load_state_dict(strict=True).
 """
 
 from __future__ import annotations
@@ -229,7 +228,13 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
 
     from . import repack
 
-    quantized = any(key.endswith(repack.QUANT_SUFFIX) for key in tensor_names(path))
+    header = read_header(path)
+    depth = repack.layer_count(header)
+    settings = _config_dict(path)
+    if settings.setdefault("num_hidden_layers", depth) != depth:
+        raise ValueError("config.json beside {} disagrees with its {} layers."
+                         .format(os.path.basename(path), depth))
+    quantized = any(key.endswith(repack.QUANT_SUFFIX) for key in header)
     if progress is not None:
         progress.text("Reading the repacked checkpoint ({:.2f} GB)".format(
             os.path.getsize(path) / 1024 ** 3))
@@ -242,10 +247,9 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
         log.info("[yue2_comfy.loader] INT8 checkpoint restored to BF16")
 
     if progress is not None:
-        progress.text("Rebuilding the 3B backbone")
-    lm = _build_lm(repack.lm_state(state), _config_dict(path), device,
-                   file_backed=not quantized)
-    log.info("[yue2_comfy.loader] LM: rebuilt from the repack at %s", path)
+        progress.text("Rebuilding the {}-layer backbone".format(depth))
+    lm = _build_lm(repack.lm_state(state), settings, device, file_backed=not quantized)
+    log.info("[yue2_comfy.loader] LM: rebuilt %d layers from the repack at %s", depth, path)
 
     if decoder_path:
         if progress is not None:

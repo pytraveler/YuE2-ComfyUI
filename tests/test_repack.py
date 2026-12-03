@@ -139,6 +139,22 @@ def test_a_repack_needs_all_three_trees_and_the_vocabulary():
         assert not repack.is_repack(partial), dropped
 
 
+@pytest.mark.parametrize("fault", ["missing_nar", "gap", "metadata"])
+def test_a_repack_refuses_inconsistent_depth(fault):
+    ar, nar = repack.AR_PREFIX, repack.NAR_LAYER_PREFIX
+    header = {prefix + "layers.{}.input_layernorm.weight".format(index): {}
+              for prefix in (ar, nar) for index in range(38)}
+    if fault == "missing_nar":
+        del header[nar + "layers.37.input_layernorm.weight"]
+    elif fault == "gap":
+        for prefix in (ar, nar):
+            del header[prefix + "layers.11.input_layernorm.weight"]
+    else:
+        header["__metadata__"] = {"num_hidden_layers": "39"}
+    with pytest.raises(ValueError, match="contiguous AR and NAR|declares 39 layers but contains 38"):
+        repack.layer_count(header)
+
+
 def test_the_fused_projections_are_cut_where_o_proj_says():
     """q is as wide as the attention output; what is left is k and v in halves."""
     built = repack.lm_state(repack_state())

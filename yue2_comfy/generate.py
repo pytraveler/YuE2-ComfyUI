@@ -179,7 +179,8 @@ def write_score(models, style, lyrics, seed, settings, progress=None,
 
         def score(mode):
             placement.arrange(models, placement.AR, placement.ar_stage_bytes(
-                len(prefix), sampling.max_tokens), "the score", mode)
+                len(prefix), sampling.max_tokens, layers=placement.layer_count(models.lm)),
+                "the score", mode)
             vocabulary.tune(models, vocabulary.ABC, prefix)
             return generate_tokens(
                 models.lm, prefix, sampling, request.seed, "abc", cancelled=cancelled,
@@ -354,7 +355,8 @@ def sing(models, style, lyrics, seed, settings, abc_ids=None, abc="",
 
         def perform(mode):
             placement.arrange(models, placement.AR, placement.ar_stage_bytes(
-                width, sampling.max_tokens, branches), "the performance", mode)
+                width, sampling.max_tokens, branches, layers=placement.layer_count(models.lm)),
+                "the performance", mode)
             vocabulary.tune(models, vocabulary.MUSIC, prefix, negative)
             return generate_tokens(
                 models.lm, prefix, sampling, request.seed, "semantic",

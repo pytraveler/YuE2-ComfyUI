@@ -1656,6 +1656,12 @@ one level below them. Refresh node definitions after adding a file. Original
 weights also need the YuE2 VAE and vocabulary. INT8 repacks are restored to
 BF16 by this loader: a smaller download alone does not reduce VRAM use.
 
+For Ruach Studio's [YuE2-RS-FTW-4.6B](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B),
+select `yue2_rs_ftw_4.6b_bf16.safetensors` in `checkpoint`. The loader
+builds the 38 layers from the file's header. Use `vae=standard` for the
+included decoder. Disconnect LoRA when using FTW, since its layer indices
+differ from those of the 3B model.
+
 New plans and songs remember their resolved files. Render options at `auto`
 preserve the plan's selection; another explicit checkpoint can override it.
 Edits use the song's own checkpoint. If saved files disappear or change, select

@@ -77,7 +77,7 @@ GIB = 1024 ** 3
 
 LAYERS, HEADS, KV_HEADS, HEAD_DIM = 28, 16, 8, 128
 ELEMENT_BYTES = 2
-"""The released architecture, in BF16. The strict load refuses anything else."""
+"""The released 3B architecture, in BF16."""
 
 ATTENTION_COPIES = 3
 """Attention matrices of heads x queries x keys counted at a peak.
@@ -153,13 +153,18 @@ def decode_bytes(low_vram: bool = False) -> int:
     return SMALL_DECODE_BYTES if low_vram else DECODE_BYTES
 
 
-def kv_bytes(tokens: int, branches: int = 1) -> int:
+def layer_count(lm) -> int:
+    """The loaded depth, with the 3B estimate for stand-in models."""
+    return getattr(getattr(lm, "config", None), "num_hidden_layers", LAYERS)
+
+
+def kv_bytes(tokens: int, branches: int = 1, *, layers: int = LAYERS) -> int:
     """The cache for ``tokens`` positions: two BF16 tensors a layer, per branch.
 
     The same size GraphAR allocates for its capacity, and the same size the
     acoustic prefill keeps for the tokens the flow matching attends to.
     """
-    return 2 * LAYERS * int(branches) * int(tokens) * KV_HEADS * HEAD_DIM * ELEMENT_BYTES
+    return 2 * layers * int(branches) * int(tokens) * KV_HEADS * HEAD_DIM * ELEMENT_BYTES
 
 
 def attention_bytes(queries: int, keys: int) -> int:
@@ -178,25 +183,25 @@ def fused_bytes(queries: int, keys: int) -> int:
     return WIDENED_KV_BYTES * int(keys) + ROW_BYTES * int(queries)
 
 
-def ar_stage_bytes(prefix_tokens: int, budget: int, branches: int = 1) -> int:
+def ar_stage_bytes(prefix_tokens: int, budget: int, branches: int = 1, *, layers: int = LAYERS) -> int:
     """What the score or the performance allocates beyond the weights.
 
     The cache for the prompt and the whole budget, the attention of the prompt's
     prefill, and the fixed rest. Measured against it: the score of a 40-second
     song took 0.50 GiB, the performance of a 240-second song 1.61 GiB.
     """
-    return (kv_bytes(int(prefix_tokens) + int(budget), branches)
+    return (kv_bytes(int(prefix_tokens) + int(budget), branches, layers=layers)
             + attention_bytes(prefix_tokens, prefix_tokens) + WORK_BASE)
 
 
-def prefill_bytes(ar_tokens: int) -> int:
+def prefill_bytes(ar_tokens: int, *, layers: int = LAYERS) -> int:
     """The acoustic prefill: the cache it keeps and the attention it passes through.
 
     WORK_BASE is not in here, and was until 0.7.0: the workspace it stands for
     is allocated by the stage that runs first and is still held, so counting it
     again as memory to find would ask a card for what it already gave.
     """
-    return kv_bytes(ar_tokens) + fused_bytes(ar_tokens, ar_tokens)
+    return kv_bytes(ar_tokens, layers=layers) + fused_bytes(ar_tokens, ar_tokens)
 
 
 def solve_bytes(ar_tokens: int, frames: int) -> int:
@@ -727,11 +732,16 @@ def arrange(models, required, work: int, stage: str, mode=None) -> list:
     device = getattr(models, "device", None)
     if lm is None or device is None or isinstance(device, str):
         return []
+    chosen = getattr(models, "loras", None) or ()
+    if chosen and required in HALVES:
+        layers = layer_count(lm)
+        if layers > LAYERS:
+            raise ValueError("YuE2 LoRA targets the 28-layer layout. Disable LoRA for this "
+                             "{}-layer checkpoint.".format(layers))
     try:
         keeper = placement_for(lm, device)
     except AttributeError:
         return []
-    chosen = getattr(models, "loras", None) or ()
     if chosen:
         from .lora import choices
 
@@ -778,12 +788,14 @@ def acoustic(models, mode=None):
     original_engine, original_offload = nar.CachedNAR, nar._offload_ar
     pending = {"solve": WORK_BASE}
     scale = HALF_WORK if attention.old_card(getattr(models, "device", None)) else 1.0
+    layers = layer_count(lm)
 
     class PlacedNAR(original_engine):
         def __init__(self, model, chunk, *args, **kwargs):
             tokens, frames = len(chunk.ar_tokens), len(chunk.noise)
             pending["solve"] = int(solve_bytes(tokens, frames) * scale)
-            arrange(models, AR, int(prefill_bytes(tokens) * scale), "the acoustic prefill", mode)
+            arrange(models, AR, int(prefill_bytes(tokens, layers=layers) * scale),
+                    "the acoustic prefill", mode)
             super().__init__(model, chunk, *args, **kwargs)
 
     @contextlib.contextmanager

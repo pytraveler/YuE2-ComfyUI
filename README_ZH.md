@@ -1330,6 +1330,10 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 添加后请刷新节点定义。原始格式还需要 YuE2 VAE 和词表。此加载器会把 INT8 文件还原为 BF16，
 因此文件较小本身并不减少显存占用。
 
+要使用 Ruach Studio 的 [YuE2-RS-FTW-4.6B](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B)，
+请在 `checkpoint` 中选择 `yue2_rs_ftw_4.6b_bf16.safetensors`。加载器从文件头读取层数。
+要使用随文件附带的解码器，请选择 `vae=standard`。FTW 的层编号与 3B 不同，使用 FTW 时请断开 LoRA。
+
 新计划和已保存的歌曲会记录实际使用的文件。渲染时，选项中的 `auto` 保留计划所用的模型；
 明确选择另一个 checkpoint 则会覆盖它。编辑歌曲使用歌曲自己的模型。
 保存的文件丢失或发生变化时，请重新选择权重并生成新计划或歌曲。

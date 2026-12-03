@@ -210,6 +210,24 @@ def _layer_number(key: str, prefix: str) -> str:
     return parts[1] if len(parts) > 2 else ""
 
 
+def layer_count(header: dict) -> int:
+    """The matching, zero-based layer indices in the two checkpoint trees."""
+    def indices(prefix):
+        return {index for key in header if key.startswith(prefix)
+                and (index := _layer_number(key, prefix))}
+
+    ar, nar = indices(AR_PREFIX), indices(NAR_LAYER_PREFIX)
+    count = len(ar)
+    if not count or ar != nar or ar != {str(index) for index in range(count)}:
+        raise ValueError("The YuE2 checkpoint must have the same contiguous AR and NAR layers "
+                         "starting at layer 0.")
+    declared = (header.get("__metadata__") or {}).get("num_hidden_layers")
+    if declared is not None and declared != str(count):
+        raise ValueError("The YuE2 checkpoint declares {} layers but contains {}."
+                         .format(declared, count))
+    return count
+
+
 def _convert_tree(state, prefix, target_layer_prefix, rename, into):
     """Move one of the repack's two trees into our single-model layout."""
     for key, tensor in state.items():

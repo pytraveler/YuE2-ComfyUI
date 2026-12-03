@@ -241,17 +241,21 @@ def test_a_rewritten_decoder_beside_a_repack_is_loaded_again(tmp_path):
 
 
 @pytest.mark.parametrize("variant", ["legacy", "rs_x3_v1", "rs_x3_v2"])
-def test_the_repack_takes_its_decoder_from_the_file_beside_it(tmp_path, monkeypatch, variant):
-    """With a decoder path, load_vae builds it and the repack's own decoder is never built."""
+@pytest.mark.parametrize("layers", [28, 38])
+def test_the_repack_uses_its_own_depth_and_the_selected_decoder(tmp_path, monkeypatch, variant, layers):
+    """A single file needs no config sidecar, even with an external decoder."""
     pytest.importorskip("torch")
     from yue2_comfy import repack
 
     calls = []
-    monkeypatch.setattr(loader, "tensor_names", lambda path: [])
+    path = write_safetensors(tmp_path / "r.safetensors", [
+        prefix + "layers.{}.input_layernorm.weight".format(index)
+        for prefix in (repack.AR_PREFIX, repack.NAR_LAYER_PREFIX) for index in range(layers)
+    ])
     monkeypatch.setattr(loader, "_read_state", lambda path, prefix="": {})
     monkeypatch.setattr(repack, "lm_state", lambda state: {})
     monkeypatch.setattr(loader, "_build_lm", lambda state, settings, device, file_backed=False:
-                        calls.append(("lm", file_backed)) or "lm")
+                        calls.append(("lm", settings.get("num_hidden_layers", 28), file_backed)) or "lm")
     monkeypatch.setattr(loader, "load_vae", lambda path, variant: calls.append(("vae", path, variant))
                         or "vae")
     monkeypatch.setattr(loader, "_build_vae", lambda *args: calls.append(("repack vae",)))
@@ -259,11 +263,10 @@ def test_the_repack_takes_its_decoder_from_the_file_beside_it(tmp_path, monkeypa
     monkeypatch.setattr(loader, "load_tokenizer", lambda path: "tokenizer")
 
     decoder_path = variant + ".safetensors"
-    result = loader.load_repack(str(tmp_path / "r.safetensors"), "cpu", variant,
-                                decoder_path=decoder_path)
+    result = loader.load_repack(path, "cpu", variant, decoder_path=decoder_path)
 
     assert result == ("lm", "vae", "tokenizer")
-    assert calls == [("lm", True), ("vae", decoder_path, variant)]
+    assert calls == [("lm", layers, True), ("vae", decoder_path, variant)]
 
 
 def test_acquire_hands_the_decoder_beside_a_repack_to_the_loader(tmp_path, monkeypatch):

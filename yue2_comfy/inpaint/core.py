@@ -397,9 +397,9 @@ def guidance(settings) -> float:
     return SongRequest(style="", lyrics="", cot=settings["cot"], cfg_scale=scale).guidance
 
 
-def _ar_bytes(width: int, count: int, branches: int, piece: int) -> int:
+def _ar_bytes(width: int, count: int, branches: int, piece: int, layers: int) -> int:
     """What singing on from a context of ``width`` tokens allocates beyond the weights."""
-    return (placement.kv_bytes(width + count, branches)
+    return (placement.kv_bytes(width + count, branches, layers=layers)
             + placement.attention_bytes(min(piece, width), width) + placement.WORK_BASE)
 
 
@@ -428,8 +428,8 @@ def perform(models, context, negative, count: int, earliest: int, seed: int, his
 
     def sing(mode):
         done[0] = 0
-        placement.arrange(models, placement.AR, _ar_bytes(width, count, branches, piece),
-                          "the edit", mode)
+        work = _ar_bytes(width, count, branches, piece, placement.layer_count(models.lm))
+        placement.arrange(models, placement.AR, work, "the edit", mode)
         vocabulary.tune(models, vocabulary.MUSIC, context, negative if branches == 2 else None)
         with _remembering(history), _in_pieces(piece):
             return sampling.generate_tokens(
@@ -441,11 +441,11 @@ def perform(models, context, negative, count: int, earliest: int, seed: int, his
     return [int(token) for token in tokens], timing, not truncated
 
 
-def _join_bytes(tokens: int, capacity: int, piece: int, queries: int) -> int:
+def _join_bytes(tokens: int, capacity: int, piece: int, queries: int, layers: int) -> int:
     """What scoring the joins allocates beyond the weights: the cache, the attention, the logits."""
     from ..vendor.yue2.protocol import CODEC_SIZE
 
-    return (placement.kv_bytes(capacity)
+    return (placement.kv_bytes(capacity, layers=layers)
             + max(placement.attention_bytes(min(piece, tokens), tokens),
                   placement.attention_bytes(queries, capacity))
             + 4 * queries * CODEC_SIZE * placement.ELEMENT_BYTES + placement.WORK_BASE)
@@ -514,8 +514,8 @@ def joins(models, context, tokens, lowest: int, highest: int, suffix, progress=N
 
     @torch.inference_mode()
     def score(mode):
-        placement.arrange(models, placement.AR, _join_bytes(len(base), capacity, piece, queries),
-                          "the join", mode)
+        work = _join_bytes(len(base), capacity, piece, queries, config.num_hidden_layers)
+        placement.arrange(models, placement.AR, work, "the join", mode)
         vocabulary.tune(models, vocabulary.MUSIC, base)
         weight = next(lm.parameters())
         device, dtype = weight.device, weight.dtype
@@ -1036,7 +1036,8 @@ def score_on(models, song, lyrics, head, seed, settings, progress=None, band=Non
     def write(mode):
         done[0] = 0
         placement.arrange(models, placement.AR, placement.ar_stage_bytes(
-            len(prefix), sampling.max_tokens), "the score", mode)
+            len(prefix), sampling.max_tokens, layers=placement.layer_count(models.lm)),
+            "the score", mode)
         vocabulary.tune(models, vocabulary.ABC, prefix)
         with _remembering(written):
             return generate_tokens(models.lm, prefix, sampling, normalize_seed(seed), "abc",

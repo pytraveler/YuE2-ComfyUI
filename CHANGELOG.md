@@ -7,6 +7,24 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.18.0 - 2026-12-03
+
+### Added
+
+- **YuE2-RS-FTW-4.6B BF16 support.** Put Ruach Studio's
+  `yue2_rs_ftw_4.6b_bf16.safetensors` in `models/checkpoints` and select it
+  under `checkpoint` in `YuE2 Options`. The loader reads the layer count
+  from the checkpoint and loads all 38 layers in both stages.
+  [Model files](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B/tree/main/comfyui)
+
+### Compatibility
+
+- Disable LoRA for FTW. The original 3B layers have different indices in
+  this model, and the pack refuses to apply its 3B adapters at those indices.
+- On an RTX 5090, FTW generated 24 seconds of stereo audio with the bundled
+  `standard` VAE, with `low_vram` both on and off. A reference YuE2-3B run
+  produced identical audio and score before and after the change.
+
 ## 0.17.0 - 2026-11-13
 
 ### Added

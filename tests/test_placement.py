@@ -10,6 +10,7 @@ the meta device, and skipped where torch is not installed.
 from __future__ import annotations
 
 import itertools
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,14 @@ def test_stand_in_models_are_left_alone():
         pass
 
 
+def test_an_expanded_backbone_refuses_the_3b_lora_layout(monkeypatch):
+    models = SimpleNamespace(lm=SimpleNamespace(config=SimpleNamespace(num_hidden_layers=38)),
+                             device=SimpleNamespace(type="cpu"), loras=(object(),))
+    monkeypatch.setattr(p, "placement_for", lambda *args: pytest.fail("must refuse before placement"))
+    with pytest.raises(ValueError, match="Disable LoRA for this 38-layer checkpoint"):
+        p.arrange(models, p.AR, 0, "the score")
+
+
 def test_the_groups_hold_the_released_model_exactly_once():
     torch = pytest.importorskip("torch")
     pytest.importorskip("transformers")
@@ -233,7 +242,8 @@ def test_the_acoustic_stage_replaces_the_offload_upstream_would_do_itself():
     assert (nar.CachedNAR, nar._offload_ar) == (engine, offload)
 
 
-def test_on_an_old_card_the_acoustic_stage_asks_for_more_room(monkeypatch):
+@pytest.mark.parametrize("layers", [28, 38])
+def test_the_acoustic_stage_accounts_for_depth_and_old_cards(monkeypatch, layers):
     """There the stage runs in float16 under autocast and holds HALF_WORK times the work."""
     pytest.importorskip("torch")
     pytest.importorskip("transformers")
@@ -245,7 +255,7 @@ def test_on_an_old_card_the_acoustic_stage_asks_for_more_room(monkeypatch):
             pass
 
     class Stand:
-        lm = object()
+        lm = SimpleNamespace(config=SimpleNamespace(num_hidden_layers=layers))
         device = "cuda:0"
 
     class Chunk:
@@ -261,7 +271,8 @@ def test_on_an_old_card_the_acoustic_stage_asks_for_more_room(monkeypatch):
             nar.CachedNAR(Stand.lm, Chunk())
             with nar._offload_ar(Stand.lm, False):
                 pass
-    assert asked[False] == [p.prefill_bytes(2197), p.solve_bytes(2197, 1000)]
+    cache = 2 * layers * 2197 * p.KV_HEADS * p.HEAD_DIM * p.ELEMENT_BYTES
+    assert asked[False] == [cache + p.fused_bytes(2197, 2197), p.solve_bytes(2197, 1000)]
     assert asked[True] == [int(work * p.HALF_WORK) for work in asked[False]]
 
 

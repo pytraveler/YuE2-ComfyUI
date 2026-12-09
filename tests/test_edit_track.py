@@ -605,6 +605,117 @@ def test_undoing_the_last_edit_costs_nothing(stand):
     assert payload(answer)["kind"] == "cut"
 
 
+@pytest.mark.parametrize(("op", "ends", "level"), [
+    ("gain", (1.0, 1.0), 10 ** (-6 / 20)),
+    ("fade_in", (0.0, 1.0), 0.5),
+    ("fade_out", (1.0, 0.0), 0.5),
+])
+def test_audio_edit_after_a_retake_uses_exact_samples_and_undo_reuses_the_take(
+        stand, torch, op, ends, level):
+    """A span shorter than a codec frame still changes the sound, using the kept take."""
+    retake = {"op": "retake", "bars": [4, 8], "seed": 40, "take": 1}
+    before = run(stand, json.dumps([retake]))
+    start, stop = 5.005, 5.018
+    change = {"op": op, "seconds": [start, stop]}
+    if op == "gain":
+        change["db"] = -6
+    answer = run(stand, json.dumps([retake, change]))
+    assert len(stand.calls) == 1
+    assert payload(answer)["kind"] == op
+    assert payload(answer)["at"] == [start, stop]
+    assert json.loads(payload(answer)["edits"])[-1] == change
+    for field in ("grid", "score", "lyrics", "seconds"):
+        assert payload(answer)[field] == payload(before)[field]
+
+    dry = before["result"][0]["waveform"]
+    wet = answer["result"][0]["waveform"]
+    first, last = round(start * RATE), round(stop * RATE)
+    assert torch.equal(dry[..., :first], wet[..., :first])
+    assert torch.equal(dry[..., last:], wet[..., last:])
+    for sample, amount in zip((first, last - 1), ends):
+        assert torch.equal(wet[..., sample], dry[..., sample] * amount)
+    middle = (first + last) // 2
+    assert torch.allclose(wet[..., middle], dry[..., middle] * level, rtol=0.003)
+    undone = run(stand, json.dumps([retake]))
+    assert torch.equal(undone["result"][0]["waveform"], dry)
+    assert len(stand.calls) == 1
+
+
+@pytest.mark.parametrize("peak", [0.0, 0.25, 1.5])
+def test_peak_normalization_scales_all_channels_by_the_selected_peak(torch, peak):
+    from yue2_comfy.inpaint import track
+
+    start = torch.tensor([[[0.98, 0.92], [-0.95, 0.8]]])
+    ending = torch.tensor([[[-0.8], [0.95]]])
+    shape = torch.tensor([[[0.5, 0.25, 0.0, -0.3], [0.25, -0.5, -1.0, 0.25]]])
+    dry = torch.cat((start, shape * peak, ending), dim=-1)
+    original = dry.clone()
+    edit = track.read('[{"op": "normalize_peak", "seconds": [0.002, 0.006]}]')[0]
+    wet = edit_track._apply_audio_edit(dry, 1000, edit)
+    target = 10 ** (-1 / 20) if peak else 0.0
+    assert torch.allclose(wet[..., 2:6], shape * target)
+    assert torch.equal(wet[..., :2], start)
+    assert torch.equal(wet[..., 6:], ending)
+    assert torch.equal(dry, original)
+
+
+@pytest.mark.parametrize(("op", "sample", "level"), [
+    ("gain", 5 * RATE, 0.0),
+    ("fade_in", round(4.1 * RATE), 0.0),
+    ("fade_out", round(6.1 * RATE) - 1, 0.0),
+    ("normalize_peak", 5 * RATE, 10 ** (-1 / 20)),
+])
+def test_audio_edit_reopens_from_saved_songs_without_decoding(
+        stand, torch, monkeypatch, tmp_path, op, sample, level):
+    """The song archive keeps the edited samples and the original word times."""
+    store = songs.Store(str(tmp_path))
+    monkeypatch.setattr(songs, "_store", store)
+    dry = a_wave(torch, fill=0.25)
+    name = songs.remember(dry, RATE, stand.song)
+    seen = []
+    monkeypatch.setattr(edit_track, "_aligner_at_hand", lambda settings: object())
+
+    def heard(place, label, disk, wave, rate, _windows, settings, progress, listened):
+        seen.append(label)
+        assert torch.equal(wave, dry)
+        return [(word, 5.0 + index * 0.2, 5.1 + index * 0.2)
+                for index, word in enumerate("one two three four five six seven eight".split())]
+
+    monkeypatch.setattr(edit_track, "_heard_by_sections", heard)
+    monkeypatch.setattr("yue2_comfy.staged.session", lambda *args: pytest.fail("Model loaded"))
+    node = edit_track.YuE2EditTrack()
+    change = {"op": op, "seconds": [4.1, 6.1]}
+    if op == "gain":
+        change["db"] = None
+    answer = node.edit({"waveform": dry, "sample_rate": RATE},
+                       edits=json.dumps([change]))
+    drawn = payload(answer)
+    assert drawn["lines"]
+    assert torch.allclose(answer["result"][0]["waveform"][..., sample],
+                          torch.full_like(dry[..., sample], level))
+    assert songs.key(dry, RATE) == name
+    assert len(seen) == 1
+    assert store.wants_sound() is False
+    edit_track.RESULTS.clear()
+    monkeypatch.setattr(songs, "_store", songs.Store(str(tmp_path)))
+    reopened = node.edit(song_key=drawn["song"], use_audio=False)
+    assert payload(reopened)["lines"] == drawn["lines"]
+    assert len(seen) == 1
+    assert torch.equal(reopened["result"][0]["waveform"], answer["result"][0]["waveform"])
+
+
+def test_gain_on_an_already_opened_song_does_not_decode_it_twice(stand, torch, monkeypatch):
+    """A song selected by key can reuse its audio when the optional FLAC cache is off."""
+    seen = []
+    a_decoder(monkeypatch, torch, seen)
+    node = edit_track.YuE2EditTrack()
+    node.edit(song_key=stand.name, use_audio=False)
+    answer = node.edit(song_key=stand.name, use_audio=False,
+                       edits='[{"op": "gain", "seconds": [1, 2], "db": 6}]')
+    assert payload(answer)["kind"] == "gain"
+    assert seen == [(FRAMES, 64)]
+
+
 def test_a_take_sung_later_stands_against_the_same_song(stand):
     """The song's own join is scored once, before the first take; a take asked for afterwards has
     to be shown against that same number, not against nothing."""
@@ -988,7 +1099,7 @@ def test_a_result_that_could_not_be_remembered_has_no_key_and_no_stale_preview(s
     """When the store refuses the edited song, the payload must not claim the original's key, and
     the preview of the original must not be handed over as the edit."""
     run(stand)
-    monkeypatch.setattr(edit_track, "_remember", lambda waveform, song: "")
+    monkeypatch.setattr(edit_track, "_remember", lambda waveform, song, **kwargs: "")
     answer = run(stand, '[{"op": "cut", "bars": [2, 4]}]')
     drawn = payload(answer)
     assert drawn["song"] == "" and drawn["was"] == stand.name

@@ -10,10 +10,12 @@ playing take with headers and no body. The pack's route writes plain chunks.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import time
 import types
+import wave
 
 import pytest
 
@@ -147,9 +149,13 @@ def _served(folder, calls):
     async def sound(request):
         return await routes.send_sound(request, folder)
 
+    async def selection(request):
+        return await routes.send_sound_selection(request, folder)
+
     async def main():
         app = web.Application()
         app.router.add_get("/yue2/sound", sound)
+        app.router.add_get("/yue2/sound/selection", selection)
         async with TestClient(TestServer(app)) as client:
             return await calls(client)
 
@@ -189,6 +195,76 @@ def test_the_route_sends_the_bytes_a_range_names(folder):
     assert told[4] == bytes(range(250, 256)) + bytes(range(4))
     assert told[5] == 200 and told[6] == "1024" and told[7] == b""
     assert told[8] == 404 and told[9] == 400
+
+
+@pytest.fixture
+def stereo_preview(tmp_path):
+    pcm = bytes(range(48))
+    with wave.open(str(tmp_path / "chosen.wav"), "wb") as target:
+        target.setparams((2, 2, 8000, 0, "NONE", "not compressed"))
+        target.writeframes(pcm)
+    return pcm
+
+
+def test_export_streams_the_exact_selected_frames_with_a_wav_header(tmp_path, stereo_preview,
+                                                                  monkeypatch):
+    monkeypatch.setattr(routes, "SOUND_CHUNK", 9)
+
+    async def calls(client):
+        params = {"name": "chosen.wav", "start": "0.00028", "stop": "0.00087"}
+        response = await client.get("/yue2/sound/selection", params=params)
+        assert response.status == 200
+        assert response.headers["Content-Type"] == "audio/wav"
+        assert response.headers["Content-Disposition"].startswith('attachment; filename="YuE2-selection-')
+        data = await response.read()
+        assert len(data) == int(response.headers["Content-Length"])
+        head = await client.head("/yue2/sound/selection", params=params)
+        assert head.status == 200
+        assert head.headers["Content-Length"] == response.headers["Content-Length"]
+        assert await head.read() == b""
+        with wave.open(io.BytesIO(data), "rb") as exported:
+            assert exported.getparams()[:4] == (2, 2, 8000, 5)
+            assert exported.readframes(5) == stereo_preview[2 * 4:7 * 4]
+
+        params["stop"] = "500"
+        response = await client.get("/yue2/sound/selection", params=params)
+        assert response.status == 200
+        with wave.open(io.BytesIO(await response.read()), "rb") as exported:
+            assert exported.getnframes() == 10
+            assert exported.readframes(10) == stereo_preview[2 * 4:]
+
+        params.update(start="-1.49", stop="0.00087")
+        response = await client.get("/yue2/sound/selection", params=params)
+        assert response.status == 200
+        with wave.open(io.BytesIO(await response.read()), "rb") as exported:
+            assert exported.getnframes() == 7
+            assert exported.readframes(7) == stereo_preview[:7 * 4]
+
+    _served(str(tmp_path), calls)
+
+
+def test_export_refuses_an_invalid_file_or_empty_selection(tmp_path, stereo_preview):
+    (tmp_path / "broken.wav").write_bytes(b"broken")
+
+    async def calls(client):
+        params = {"name": "chosen.wav", "start": "0", "stop": "1"}
+        bad = [
+            ({"name": "../chosen.wav"}, 400),
+            ({"name": "missing.wav"}, 404),
+            ({"name": "broken.wav"}, 422),
+            ({"start": "-2", "stop": "-1"}, 400),
+            ({"start": "-inf"}, 400),
+            ({"stop": "nan"}, 400),
+            ({"stop": "inf"}, 400),
+            ({"stop": ""}, 400),
+            ({"start": "1", "stop": "2"}, 400),
+            ({"stop": "0.000001"}, 400),
+        ]
+        for values, status in bad:
+            response = await client.get("/yue2/sound/selection", params={**params, **values})
+            assert response.status == status
+
+    _served(str(tmp_path), calls)
 
 
 def test_a_player_that_leaves_mid_take_says_nothing_and_the_next_one_is_served(tmp_path, caplog):

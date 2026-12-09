@@ -836,7 +836,7 @@ def _edited(settings, edit) -> dict:
 
 
 def _one_take(step) -> bool:
-    """Whether an edit sings nothing new: a cut or a move, one take with no seed."""
+    """Whether the edit has a single result and no choice of seed."""
     from .inpaint import track
 
     return step.kind in track.ONE_TAKE
@@ -877,6 +877,47 @@ def _faded(waveform, seconds, head: bool, rate: int):
     return faded
 
 
+def _apply_audio_edit(waveform, rate: int, edit):
+    """Apply a fade or change in level to precisely the selected samples.
+
+    A fade uses the whole selection to go between silence and full level.
+    Gain and mute use up to 15 ms of smoothing at each join.
+    Peak normalization scales the selected samples by the same amount in every channel.
+    """
+    import torch
+
+    length = int(waveform.shape[-1])
+    start, stop = track.sample_span(edit.seconds, rate, length)
+    sound = waveform.detach().to(device="cpu", copy=True)
+    clip = sound[..., start:stop]
+    if edit.op == "normalize_peak":
+        low, high = torch.aminmax(clip)
+        peak = max(-float(low), float(high))
+        if not math.isfinite(peak):
+            raise ValueError("Peak normalization needs finite audio samples.")
+        if peak > 0.0:
+            clip.div_(peak).mul_(10 ** (track.NORMALIZE_PEAK_DB / 20))
+        return sound
+    if edit.op != "gain":
+        phase = torch.linspace(0.0, math.pi, stop - start, dtype=torch.float32, device="cpu")
+        ramp = 0.5 - 0.5 * torch.cos(phase)
+        clip.mul_(ramp if edit.op == "fade_in" else ramp.flip(0))
+        return sound
+    level = 0.0 if edit.db is None else 10 ** (edit.db / 20)
+    count = min(round(rate * 0.015), (stop - start) // 3)
+    head = count if start else 0
+    tail = count if stop < length else 0
+    clip[..., head:stop - start - tail].mul_(level)
+    if head or tail:
+        ramp = torch.arange(count, dtype=torch.float32, device="cpu") / count
+        edge = 1.0 + (level - 1.0) * (0.5 - 0.5 * torch.cos(math.pi * ramp))
+        if head:
+            clip[..., :head].mul_(edge)
+        if tail:
+            clip[..., -tail:].mul_(edge.flip(0))
+    return sound
+
+
 def _sampled(settings) -> dict:
     """What the song is sung with, for the window's own knobs to start from."""
     from .inpaint import core
@@ -914,11 +955,12 @@ def _edit_adapters(wanted, settings, unique_id):
     """
     import dataclasses
 
+    from .inpaint.track import AUDIO_EDITS
     from .lora import node as lora_node
     from .staged import adapters
 
     inherited = adapters(settings, unique_id) if not wanted or any(
-        edit.loras is None for edit in wanted) else ()
+        edit.op not in AUDIO_EDITS and edit.loras is None for edit in wanted) else ()
     prepared, choices = [], []
     for index, edit in enumerate(wanted):
         if edit.loras is None:
@@ -967,6 +1009,7 @@ class Results:
         self._budget = int(budget)
         self._bytes = 0
         self._walked = collections.OrderedDict()
+        self.source = None
 
     def get(self, name: str):
         found = self._held.get(name)
@@ -1031,9 +1074,11 @@ class Results:
         self._sizes.clear()
         self._bytes = 0
         self._walked.clear()
+        self.source = None
 
     def size(self) -> int:
-        return self._bytes
+        source = self.source
+        return self._bytes + (source[1].nbytes if source is not None else 0)
 
 
 RESULTS = Results()
@@ -1055,9 +1100,12 @@ def _grid_read(name: str, sheet):
     try:
         with io.open(path, encoding="utf-8") as handle:
             kept = json.load(handle)
+        starts = grid.starts_of(sheet)
+        lines = tuple(float(second) for second in kept.get("lines", ()))
         return grid.Grid(offset=float(kept["offset"]), rate=float(kept["rate"]),
                          tick=grid.tick_seconds(sheet), starts=grid.starts_of(sheet),
-                         by_voice=bool(kept["by_voice"]))
+                         by_voice=bool(kept["by_voice"]),
+                         lines=lines if len(lines) == len(starts) else ())
     except (OSError, ValueError, KeyError, TypeError):
         log.debug("[yue2_comfy.edit_track] %s cannot be read and is measured again", path,
                   exc_info=True)
@@ -1073,7 +1121,7 @@ def _grid_keep(name: str, clock) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with io.open(path, "w", encoding="utf-8") as handle:
             json.dump({"offset": float(clock.offset), "rate": float(clock.rate),
-                       "by_voice": bool(clock.by_voice)}, handle)
+                       "by_voice": bool(clock.by_voice), "lines": clock.lines}, handle)
     except OSError:
         log.debug("[yue2_comfy.edit_track] the grid could not be written to %s", path,
                   exc_info=True)
@@ -1691,7 +1739,7 @@ def _stamped(edited, waveform, parent: str, before, marks):
                       round((mark["start"] + mark["count"]) * FRAME_SECONDS, 3)],
                "bars": mark["bars"], "seed": mark["seed"], "took": mark["took"],
                "was": mark["was"], "now": mark["now"],
-               **{key: mark[key] for key in ("loras", "lora_files") if key in mark}}
+                **{key: mark[key] for key in ("loras", "lora_files", "db") if key in mark}}
               for mark in marks])
 
 
@@ -1739,6 +1787,11 @@ def _kept_sound(name: str, song):
     not what the song says is not, and the song is decoded as it would have
     been without it. See ``songs.sound_of``.
     """
+    if song.mix_pcm:
+        return songs.mixed_waveform(song)
+    cached = RESULTS.source
+    if cached is not None and cached[0] == name:
+        return cached[1].clone()
     try:
         kept = songs.sound_of(name)
     except Exception:
@@ -1774,10 +1827,10 @@ def _keep_sound(name: str, waveform, rate: int) -> None:
                     exc_info=True)
 
 
-def _remember(waveform, song) -> str:
+def _remember(waveform, song, *, mixed: bool = False) -> str:
     """Remember the edited song, so it can be saved, loaded and edited again. Never fatal."""
     try:
-        return songs.remember(waveform, song.sample_rate, song)
+        return songs.remember(waveform, song.sample_rate, song, mixed=mixed)
     except Exception:
         log.warning("[yue2_comfy.edit_track] this edit could not be remembered, so it cannot be "
                     "edited again", exc_info=True)
@@ -1967,6 +2020,8 @@ class YuE2EditTrack:
                                              Band(progress, 0.0, DECODE_SHARE) if wanted
                                              else progress)
                         _keep_sound(name, waveform, int(song.sample_rate))
+                        if waveform.nbytes <= songs.MEMORY_BYTES:
+                            RESULTS.source = (name, waveform.detach().to(device="cpu", copy=True))
                     rate, sound = int(song.sample_rate), waveform
                 low = first
                 if song.score:
@@ -2008,7 +2063,9 @@ class YuE2EditTrack:
                         raise _Refused("Edit {}: {}".format(index + 1, error))
                     notices.extend(step.notices)
                     made = track.name(name, history, edit)
-                    walked.append(made)
+                    audio_edit = step.kind in track.AUDIO_EDITS
+                    if not audio_edit:
+                        walked.append(made)
                     asked = ""
                     if step.kind in ("words", "extend"):
                         asked = chr(10).join(step.now)
@@ -2042,15 +2099,26 @@ class YuE2EditTrack:
                     current, sound = kept.song, kept.waveform
                     if edge and edit.fade:
                         sound = _faded(sound, edit.fade, edge == "head", rate)
-                    marks = _moved(marks, step, kept.count, getattr(kept, "sung", ()))
-                    landed = (track.placed(step, getattr(kept, "sung", ()))
-                              if step.kind == "move" else (step.start, step.start + kept.count))
+                    took = (step.stop - step.start) * FRAME_SECONDS
+                    if audio_edit:
+                        start, stop = track.sample_span(edit.seconds, rate, int(sound.shape[-1]))
+                        landed = (start / (rate * FRAME_SECONDS), stop / (rate * FRAME_SECONDS))
+                        took = (stop - start) / rate
+                        if edit.db is not None and edit.db > 0 and sound[..., start:stop].abs().max() > 1:
+                            _said_once(notices, "warn", "The gain pushes peaks above full scale. "
+                                       "Lower the gain to avoid clipping when saving.")
+                    else:
+                        marks = _moved(marks, step, kept.count, getattr(kept, "sung", ()))
+                        landed = (track.placed(step, getattr(kept, "sung", ()))
+                                  if step.kind == "move" else (step.start, step.start + kept.count))
                     marks.append({"op": step.kind, "start": landed[0],
                                   "count": landed[1] - landed[0],
                                   "bars": list(edit.bars) if edit.bars else None,
                                   "seed": None if _one_take(step) else int(kept.seed),
-                                  "took": round((step.stop - step.start) * FRAME_SECONDS, 3),
+                                   "took": round(took, 3),
                                   "was": "\n".join(step.was), "now": "\n".join(step.now)})
+                    if step.kind == "gain":
+                        marks[-1]["db"] = edit.db
                     if edit.loras is not None:
                         marks[-1]["loras"] = [dict(row) for row in edit.loras]
                         marks[-1]["lora_files"] = [list(identity) for identity in edit.lora_files]
@@ -2058,6 +2126,11 @@ class YuE2EditTrack:
                     before = {"label": track.sound_name(name, history[:-1]),
                               "disk": name if len(history) == 1 else "", "sound": earlier,
                               "lyrics": prior.lyrics, "state": prior}
+                    if audio_edit:
+                        source = went.get(before["label"])
+                        went[track.sound_name(name, history)] = (
+                            source if source and source.get("audio_edit")
+                            else dict(before, audio_edit=True))
                     if step.kind == "extend":
                         for take in ordered:
                             if take is not None and take.song is not None:
@@ -2082,7 +2155,10 @@ class YuE2EditTrack:
                     RESULTS.settle(name, walked)
                 released()
                 if wanted:
-                    keyed = _remember(sound, _stamped(current, sound, name, song, marks))
+                    mixed = bool(song.mix_pcm) or any(edit.op in track.AUDIO_EDITS for edit in wanted)
+                    keyed = _remember(sound, _stamped(current, sound, name, song, marks), mixed=mixed)
+                    if mixed and keyed and keyed != name and state.clock is not None:
+                        _grid_keep(keyed, state.clock)
                 elif not given:
                     _also(sound, song, name)
                 if place is None and "aligner" in listened:
@@ -2380,6 +2456,14 @@ class YuE2EditTrack:
 
         windows = _windows_of(state, text)
         record = (went or {}).get(label)
+        if record is not None and record.get("audio_edit"):
+            times = _times_read(disk, text, sections=windows is not None) if disk else None
+            if times is None:
+                times = self._times_of(place, record["label"], record["disk"], record["sound"],
+                                       rate, text, progress, listened, went, record["state"], settings)
+                if times is not None and disk:
+                    _times_keep(disk, text, times, sections=windows is not None)
+            return times
         if record is not None and "pieces" in record:
             said = lines.heard_text(record["lyrics"])
             earlier = self._times_of(place, record["label"], record["disk"], record["sound"], rate,
@@ -2478,7 +2562,7 @@ class YuE2EditTrack:
         (``Results``), which the pick never needs again. ``keep`` names what
         the cache must not drop for these takes.
         """
-        from .inpaint import core, ops
+        from .inpaint import core, ops, track
 
         settings = _edited(settings, edit)
         entry = RESULTS.get(name) or {"takes": {}, "natural": None}
@@ -2493,7 +2577,14 @@ class YuE2EditTrack:
             band.ratio(1.0)
             return entry
         try:
-            if step.kind == "cut":
+            if step.kind in track.AUDIO_EDITS:
+                sound = _apply_audio_edit(waveform, int(song.sample_rate), edit)
+                entry["takes"][0] = core.Take(seed=0, waveform=sound, song=song,
+                                              count=step.stop - step.start, join=None,
+                                              joins={}, ended=False, timing={})
+                band.ratio(1.0)
+                return entry
+            elif step.kind == "cut":
                 region = ops.cut(step.start, step.stop, state.frames)
                 entry["takes"][0] = core.cut(loaded(), song, waveform, region, step.lyrics,
                                              step.score, settings, band, interrupted)
@@ -2624,6 +2715,12 @@ class YuE2EditTrack:
         was = entry.get("was_heard")
         payload["chosen"] = pick
         payload["kind"] = step.kind
+        if step.kind in track.AUDIO_EDITS:
+            start, stop = track.sample_span(wanted[-1].seconds, rate, int(sound.shape[-1]))
+            payload.update(at=[start / rate, stop / rate], seconds=int(sound.shape[-1]) / rate)
+            if step.kind == "gain":
+                payload["db"] = wanted[-1].db
+            return payload
         payload["at"] = [round(step.start * FRAME_SECONDS, 3), round(step.stop * FRAME_SECONDS, 3)]
         if step.kind == "move":
             payload["placed"] = [round(frame * FRAME_SECONDS, 3) for frame in

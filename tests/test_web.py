@@ -1413,6 +1413,18 @@ EDIT_LISTS = [
     '[{"op": "retake", "bars": [12, 16]}, {"op": "cut", "bars": [2, 3]}]',
     '[{"op": "cut", "bars": [2, 4], "seed": 42, "take": 0, "takes": 3}]',
     '[{"op": "retake", "bars": [1, 2], "take": null}]',
+    '[{"op": "gain", "seconds": [1.013, 1.032], "db": -3.5}]',
+    '[{"op": "gain", "seconds": [1, 2], "db": null}]',
+    '[{"op": "gain", "seconds": [1, 2]}]',
+    '[{"op": "gain", "seconds": [1, 2], "db": true}]',
+    '[{"op": "gain", "seconds": [1, 2], "db": 13}]',
+    '[{"op": "gain", "bars": [1, 2], "db": -3}]',
+    '[{"op": "fade_in", "seconds": [0.013, 0.032]}]',
+    '[{"op": "fade_out", "seconds": [1, 2], "seed": 42, "take": 0, "takes": 3}]',
+    '[{"op": "fade_in", "bars": [1, 2]}]',
+    '[{"op": "fade_out", "seconds": [1, 1]}]',
+    '[{"op": "normalize_peak", "seconds": [1.013, 1.031]}]',
+    '[{"op": "normalize_peak", "bars": [1, 2]}]',
     "not json",
     "{}",
     '"[]"',
@@ -1560,6 +1572,8 @@ def spelled(edit):
                      also=[list(stretch) for stretch in edit.also])
         if edit.loras is not None:
             shape["loras"] = list(edit.loras)
+    if edit.op == "gain":
+        shape["db"] = edit.db
     return shape
 
 
@@ -1714,6 +1728,15 @@ def test_a_seed_the_window_cannot_write_back_is_refused_on_both_sides(seed):
     assert "2**53" in made["error"]
     with pytest.raises(ValueError, match="2\\*\\*53"):
         track.read(text, 1)
+
+
+@needs_node
+def test_an_audio_edit_of_the_first_bar_starts_at_the_first_sample():
+    got = run_edits("""
+        const bar = e.selectBars({bars: [-1.49, 3.407]}, 0, 1);
+        console.log(e.writeEdits([e.audioEditFor(bar, "fade_in")]));
+    """)
+    assert got == [{"op": "fade_in", "seconds": [0, 3.407]}]
 
 
 @needs_node
@@ -1901,6 +1924,125 @@ def test_the_end_of_a_selection_is_watched_by_more_than_the_animation_frame():
         assert "addEventListener({}".format(event) in source, event
 
 
+def run_track_playback(check: str):
+    """Run the track window's player against media elements with a controlled clock."""
+    source = TRACK.read_text(encoding="utf-8")
+    window = source[source.index("class TrackWindow {"):source.index("\nconst STYLE =")]
+    script = """
+        import assert from "node:assert/strict";
+
+        const BEFORE = -1;
+        const OTHER_LIST = "";
+        const PLAYERS_KEPT = 5;
+        const document = { activeElement: null };
+        const nodeList = () => ({ edits: [] });
+        const singsAgain = op => op === "retake";
+        const soundUrl = entry => entry.filename;
+
+        class Audio extends EventTarget {
+            duration = 4;
+            readyState = 1;
+            currentTime = 0;
+            paused = true;
+            get ended() { return this.currentTime >= this.duration; }
+            load() {}
+            play() { this.paused = false; }
+            pause() { this.paused = true; }
+        }
+    """ + window + """
+        const playerWindow = (payload, selection) =>
+            Object.assign(Object.create(TrackWindow.prototype), {
+                payload, selection, take: null, songFile: {filename: "fixture.wav"},
+                asked: 0, timer: null, loop: null, players: new Map(),
+                playButton: {}, loopButton: {setAttribute(name, value) { this[name] = value; }},
+                takesRow: { contains() { return false; } },
+                follow() {}, draw() {}, hushSound() {}, refresh() {}, setStatus() {},
+            });
+    """ + check
+    done = subprocess.run([NODE, "--input-type=module"], input=script,
+                          capture_output=True, text=True, encoding="utf-8", timeout=10)
+    assert done.returncode == 0, done.stderr
+
+
+@needs_node
+def test_a_loop_can_repeat_the_final_fraction_of_a_second_and_be_stopped():
+    """Tiny tail selections still seek to their own start after the player's ended event."""
+    run_track_playback("""
+        const track = playerWindow({seconds: 4}, {from: 3.975, to: 4});
+        track.loopPick();
+        const sound = track.sound;
+        assert.equal(sound.currentTime, 3.975);
+        assert.equal(track.loopButton["aria-pressed"], "true");
+
+        for (let i = 0; i < 2; i++) {
+            sound.currentTime = 4;
+            sound.pause();
+            sound.dispatchEvent(new Event("ended"));
+            assert.equal(track.sound, sound);
+            assert.equal(sound.currentTime, 3.975);
+            assert.equal(sound.paused, false);
+        }
+        track.loopPick();
+        assert.equal(sound.paused, true);
+        assert.equal(track.timer, null);
+        assert.equal(track.loopButton["aria-pressed"], "false");
+
+        track.selection = {from: 1, to: 2};
+        track.playPick();
+        sound.currentTime = 2;
+        sound.dispatchEvent(new Event("timeupdate"));
+        assert.equal(sound.paused, true);
+        assert.equal(track.playhead, 2);
+    """)
+
+
+@needs_node
+def test_switching_takes_keeps_the_loop_and_resumes_within_the_new_bounds():
+    run_track_playback("""
+        const track = playerWindow({kind: "retake", chosen: 0, seconds: 4, takes: [
+            {total: 4, audio: {filename: "long.wav"}},
+            {total: 3, audio: {filename: "short.wav"}},
+            {total: 1.75, audio: {filename: "earlier.wav"}},
+        ]}, {from: 2, to: 3.75});
+        track.loopPick();
+        const long = track.sound;
+        long.currentTime = 2.4;
+        track.showTake(1);
+        const short = track.sound;
+        assert.notEqual(short, long);
+        assert.equal(long.paused, true);
+        assert.equal(short.currentTime, 2.4);
+        assert.equal(short.paused, false);
+        assert.equal(track.until, 3);
+        assert.equal(track.loopButton["aria-pressed"], "true");
+
+        track.showTake(0);
+        assert.equal(track.sound, long);
+        assert.equal(long.currentTime, 2.4);
+        assert.equal(track.until, 3.75);
+        long.currentTime = 3.25;
+        track.showTake(1);
+        assert.equal(short.currentTime, 2);
+
+        track.showTake(0);
+        long.currentTime = 2.8;
+        short.readyState = 0;
+        short.duration = NaN;
+        track.showTake(1);
+        assert.equal(short.__yue2Wanted, 2.8);
+        short.readyState = 1;
+        short.duration = 2.6;
+        short.dispatchEvent(new Event("loadedmetadata"));
+        assert.equal(track.until, 2.6);
+        assert.equal(short.currentTime, 2);
+
+        track.showTake(2);
+        assert.equal(short.paused, true);
+        assert.equal(track.sound, null);
+        assert.equal(track.loopButton["aria-pressed"], "false");
+    """)
+
+
 def test_escape_leaves_the_sound_the_message_and_the_selection_before_the_window():
     """Escape unwinds one thing at a time: it used to close the window over a red message."""
     source = TRACK.read_text(encoding="utf-8")
@@ -2027,13 +2169,14 @@ def test_the_window_plays_through_the_packs_own_route_and_falls_back_once():
     assert source.count("soundUrl(") == 3, "one builder, asked by the song and by the warmed takes"
     assert "viewUrl(" not in source, "nothing goes to /view first"
     url = source[source.index("function soundUrl("):source.index("function takeFacts(")]
-    assert "entry.subfolder === SOUND_SUBFOLDER" in url, "only the node's own files take the route"
+    preview = source[source.index("function trackSound("):source.index("function soundUrl(")]
+    assert "entry.subfolder === SOUND_SUBFOLDER" in preview and "trackSound(entry)" in url
     assert 'route = "/view?"' in url, "everything else, and the fallback, goes to /view"
     failed = source[source.index("    soundFailed(sound) {"):source.index("    playPick() {")]
     assert "this.viaView = true;" in failed and "this.dropSound();" in failed, (
         "on a missing route every player is let go and the song asked for again through /view")
     assert "(code === 2 || code === 4)" in failed, "a network or unsupported-source fault, not a decode one"
-    assert "this.playSong(at, until);" in failed, "from the same place, with the same end"
+    assert "this.playSong(at, until, loop);" in failed, "with the same end and loop"
 
 
 def test_play_starts_at_the_mark_and_a_stalled_player_is_nudged_once():

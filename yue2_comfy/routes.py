@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
+import struct
+import wave
 
 log = logging.getLogger(__name__)
 
@@ -555,6 +558,29 @@ def sound_folder():
     return os.path.join(folder_paths.get_temp_directory(), SOUND_SUBFOLDER)
 
 
+async def _stream_sound(request, status, headers, read=None, count=0, *, unit=1, header=b""):
+    """Write a sound in bounded chunks while the client is still listening."""
+    from aiohttp import web
+
+    response = web.StreamResponse(status=status, headers=headers)
+    try:
+        await response.prepare(request)
+        if request.method == "GET" and read is not None:
+            if header:
+                await response.write(header)
+            block = max(1, SOUND_CHUNK // unit)
+            while count > 0:
+                piece = await asyncio.to_thread(read, min(block, count))
+                if not piece:
+                    break
+                count -= len(piece) // unit
+                await response.write(piece)
+        await response.write_eof()
+    except ConnectionError:
+        pass
+    return response
+
+
 async def send_sound(request, folder):
     """The aiohttp half of the sound route: the answer of ``sound_answer`` written in plain chunks.
 
@@ -574,35 +600,58 @@ async def send_sound(request, folder):
     answer is prepared, so one that has been swept since it was measured is
     still a 404 rather than a traceback halfway through a body.
     """
-    from aiohttp import web
-
     status, headers, path, offset, count = sound_answer(
         request.query.get("name", ""), request.headers.get("Range"), folder)
-    handle = None
-    if path is not None and request.method == "GET":
-        try:
-            handle = open(path, "rb")
-        except OSError:
-            status, headers, count = 404, {"Content-Length": "0"}, 0
-    response = web.StreamResponse(status=status, headers=headers)
+    if path is None or request.method != "GET":
+        return await _stream_sound(request, status, headers)
     try:
-        await response.prepare(request)
-        if handle is not None:
-            handle.seek(offset)
-            left = count
-            while left > 0:
-                piece = await asyncio.to_thread(handle.read, min(SOUND_CHUNK, left))
-                if not piece:
-                    break
-                left -= len(piece)
-                await response.write(piece)
-        await response.write_eof()
-    except ConnectionError:
-        pass
-    finally:
-        if handle is not None:
-            handle.close()
-    return response
+        handle = open(path, "rb")
+    except OSError:
+        return await _stream_sound(request, 404, {"Content-Length": "0"})
+    with handle:
+        handle.seek(offset)
+        return await _stream_sound(request, status, headers, handle.read, count)
+
+
+async def send_sound_selection(request, folder):
+    """Download a slice of a track preview with its own PCM WAV header."""
+    from aiohttp import web
+
+    from .inpaint.track import sample_span
+
+    status, _, path, _, _ = sound_answer(request.query.get("name", ""), None, folder)
+    if path is None:
+        return web.Response(status=status)
+    try:
+        start, stop = (float(request.query.get(key, "")) for key in ("start", "stop"))
+    except ValueError:
+        return web.Response(status=400)
+    if not -math.inf < start < stop < math.inf:
+        return web.Response(status=400)
+    try:
+        source = wave.open(path, "rb")
+    except OSError:
+        return web.Response(status=404)
+    except (wave.Error, EOFError):
+        return web.Response(status=422)
+    with source:
+        channels, width, rate, frames, _, _ = source.getparams()
+        try:
+            first, end = sample_span((start, stop), rate, frames)
+        except ValueError:
+            return web.Response(status=400)
+        source.setpos(first)
+        unit = channels * width
+        count = end - first
+        size = count * unit
+        header = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", size + 36, b"WAVE", b"fmt ",
+                             16, 1, channels, rate, rate * unit, unit, width * 8, b"data", size)
+        filename = "YuE2-selection-{:.3f}-{:.3f}.wav".format(first / rate, end / rate)
+        headers = {"Content-Type": "audio/wav", "Content-Length": str(len(header) + size),
+                   "Content-Disposition": 'attachment; filename="{}"'.format(filename),
+                   "Cache-Control": "no-store"}
+        return await _stream_sound(request, 200, headers, source.readframes, count,
+                                   unit=unit, header=header)
 
 
 def refused_answer(why: str) -> tuple:
@@ -770,6 +819,11 @@ def register() -> None:
     async def sound(request):
         """The song or a take from 'YuE2 Edit Track', for the window's players; see ``sound_answer``."""
         return await send_sound(request, sound_folder())
+
+    @routes.get(PREFIX + "/sound/selection")
+    async def sound_selection(request):
+        """The WAV behind Export selected in the track window."""
+        return await send_sound_selection(request, sound_folder())
 
     @routes.post(PREFIX + "/tokens")
     async def lyric_tokens(request):

@@ -7,6 +7,27 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.19.0 - 2026-12-09
+
+### Added
+
+- **Audio edits in `YuE2 Edit Track`.** Select a span on the waveform and
+  open `Audio...` to adjust gain, mute, fade in or out, or normalize the
+  peak to -1 dBFS. `Render` applies these edits to the recording on the CPU.
+- Turn off `Snap to grid` to select by time.
+- `Loop selected` repeats the selection and continues playing when you
+  switch takes or choose `As it was`.
+- `Export selected` downloads the selected part of the current preview
+  as a 16-bit PCM WAV. If the first selected bar starts before the recording,
+  the export and audio edits start at its first sample.
+
+### Compatibility
+
+- Restart ComfyUI and refresh the browser after updating.
+- Workflows with the new audio edits require 0.19.0 or later. Versions of
+  songs with these edits use more disk space in `Saved songs`, which stores
+  the edited samples alongside the latents.
+
 ## 0.18.0 - 2026-12-03
 
 ### Added

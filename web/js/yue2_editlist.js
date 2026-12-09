@@ -4,7 +4,10 @@ export const MAX_TAKES = 4;
 
 export const SEED_CEILING = 2147483648;
 
-export const OPS = ["retake", "cut", "words", "notes", "extend", "move", "break", "restyle"];
+export const AUDIO_EDITS = ["gain", "fade_in", "fade_out", "normalize_peak"];
+
+export const OPS = ["retake", "cut", "words", "notes", "extend", "move", "break", "restyle",
+    ...AUDIO_EDITS];
 
 export const MELODIES = ["same", "new"];
 
@@ -16,7 +19,11 @@ export const BREAK_BARS = [1, 16];
 
 export const BREAK_LENGTH = 4;
 
-export const ONE_TAKE = ["cut", "move"];
+export const ONE_TAKE = ["cut", "move", ...AUDIO_EDITS];
+
+export const GAIN_DB = [-24, 12];
+
+export const NORMALIZE_PEAK_DB = -1;
 
 export const LONGEST_SCORE = 200000;
 
@@ -100,6 +107,9 @@ function rangeOf(item, where, op) {
     if (op === "restyle" && (bars === null || seconds !== null)) {
         throw new Error(where + " sings bars in another style, which go by the score: it selects "
             + "bars, not seconds.");
+    }
+    if (AUDIO_EDITS.includes(op) && bars !== null) {
+        throw new Error(where + " adjusts the selected audio in seconds.");
     }
     if ((op === "words" || op === "notes") && bars === null && seconds === null) {
         return { bars: null, seconds: null };
@@ -222,8 +232,8 @@ function editOf(item, index, takes) {
     }
     const op = given(item, "op");
     if (!OPS.includes(op)) {
-        throw new Error(where + " asks for '" + op + "', which is not something an edit does. It "
-            + "is 'retake', 'cut', 'words', 'notes', 'extend', 'move', 'break' or 'restyle'.");
+        throw new Error(where + " asks for '" + op + "', which is not something an edit does. "
+            + "Choose from " + OPS.join(", ") + ".");
     }
     const span = rangeOf(item, where, op);
     if (op !== "restyle" && given(item, "loras") !== null) {
@@ -234,6 +244,18 @@ function editOf(item, index, takes) {
                  vary: null, guide: null, lines: null, text: null, score: null,
                  fade: measure(item, "fade", where, "the fade", FADE), to: null, length: null,
                  at: null };
+    }
+    if (AUDIO_EDITS.includes(op)) {
+        const edit = { op, bars: null, seconds: span.seconds, seed: 0, takes: 1, take: null,
+                       vary: null, guide: null, fade: null, lines: null, text: null, score: null,
+                       to: null, length: null, at: null };
+        if (op === "gain") {
+            if (!Object.hasOwn(item, "db")) {
+                throw new Error(where + " needs a gain in dB or null to mute.");
+            }
+            edit.db = measure(item, "db", where, "the gain in dB", GAIN_DB);
+        }
+        return edit;
     }
     if (op === "move") {
         const to = given(item, "to");
@@ -384,6 +406,7 @@ function editItems(edits) {
         const item = { op: edit.op };
         if (edit.bars) item.bars = [edit.bars[0], edit.bars[1]];
         else if (edit.seconds) item.seconds = [edit.seconds[0], edit.seconds[1]];
+        if (edit.op === "gain") item.db = edit.db;
         if (edit.op === "words") {
             item.lines = [edit.lines[0], edit.lines[1]];
             item.text = edit.text;
@@ -503,17 +526,22 @@ export function sectionAt(grid, second) {
     return found || sections[0] || null;
 }
 
-export function spanText(from, to) {
-    return clock(from) + "-" + clock(to);
+export function spanText(from, to, precise = false) {
+    const time = (second) => {
+        if (!precise) return clock(second);
+        const milliseconds = Math.max(0, Math.round(second * 1000));
+        return clock(milliseconds / 1000) + "." + String(milliseconds % 1000).padStart(3, "0");
+    };
+    return time(from) + "-" + time(to);
 }
 
 export function barsText(first, stop) {
     return stop - first === 1 ? "bar " + (first + 1) : "bars " + (first + 1) + "-" + stop;
 }
 
-export function describeSelection(selection) {
+export function describeSelection(selection, precise = false) {
     if (!selection) return "";
-    const when = spanText(selection.from, selection.to);
+    const when = spanText(selection.from, selection.to, precise);
     if (selection.first === null) return when;
     return barsText(selection.first, selection.stop) + ", " + when;
 }
@@ -547,7 +575,20 @@ export function restyleTitle(edit) {
     return "\"" + short + "\"";
 }
 
+export function describeAudioEdit(op, seconds, db) {
+    const at = " at " + spanText(...seconds, true);
+    if (op === "gain") {
+        const level = db === null ? "Mute" : "Gain " + (db > 0 ? "+" : "") + db + " dB";
+        return level + at;
+    }
+    if (op === "normalize_peak") return "Normalize peak to " + NORMALIZE_PEAK_DB + " dBFS" + at;
+    return (op === "fade_in" ? "Fade in" : "Fade out") + at;
+}
+
 export function describeEdit(edit, index, count = 0) {
+    if (AUDIO_EDITS.includes(edit.op)) {
+        return (index + 1) + ". " + describeAudioEdit(edit.op, edit.seconds, edit.db);
+    }
     const named = { cut: "Cut", words: "New words", retake: "Retake", notes: "New notes",
                     move: "Move" };
     const what = edit.op === "extend" ? goingOn(edit)
@@ -687,6 +728,12 @@ export function editFor(selection, op, takes, seed, knobs = {}) {
         edit.fade = knobs.fade;
     }
     return edit;
+}
+
+export function audioEditFor(selection, op, db) {
+    const seconds = [Math.max(0, selection.from), selection.to]
+        .map((second) => Number(second.toFixed(6)));
+    return editOf({ op, seconds, db }, 0, 1);
 }
 
 export function beatsFrom(at) {

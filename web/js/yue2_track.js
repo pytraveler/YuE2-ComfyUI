@@ -199,6 +199,14 @@ function singsAgain(op) {
         || op === "restyle";
 }
 
+function changedEdits(drawn, wanted, compareTakes = false) {
+    const spelling = (edit) => list.writeEdits([compareTakes ? edit : { ...edit, take: null }]);
+    let shared = 0;
+    while (shared < drawn.length && shared < wanted.length
+        && spelling(drawn[shared]) === spelling(wanted[shared])) shared += 1;
+    return drawn.slice(shared).concat(wanted.slice(shared));
+}
+
 function tenths(seconds) {
     const shown = Math.max(0, Math.round(seconds * 10)) / 10;
     return roll.clock(shown) + "." + String(Math.round(shown * 10) % 10);
@@ -384,7 +392,7 @@ const RENDER_FIRST_RESTYLE =
 
 const HINT =
     "Drag across the wave to select, and drag either end of a selection to stretch it; hold Alt "
-    + "to work in beats instead of whole bars. Click a section to select it, or drag it along "
+    + "to work in beats. Turn off Snap to grid for exact times. Click a section to select it, or drag it along "
     + "the strip to move it. Click the wave to "
     + "put the play mark there, the wheel zooms, Shift with the wheel slides, Space plays. "
     + "Escape stops the sound, then puts a message away, then forgets the selection, then "
@@ -741,10 +749,15 @@ function sectionColor(name) {
     return found ? found[1] : "#9A9A9A";
 }
 
+function trackSound(entry) {
+    return Boolean(entry?.filename) && entry.subfolder === SOUND_SUBFOLDER
+        && (entry.type || "temp") === "temp";
+}
+
 function soundUrl(entry, stamp, viaView) {
     if (!entry || !entry.filename) return "";
     let route;
-    if (!viaView && entry.subfolder === SOUND_SUBFOLDER && (entry.type || "temp") === "temp") {
+    if (!viaView && trackSound(entry)) {
         route = SOUND_ROUTE + "?" + new URLSearchParams({
             name: entry.filename, rand: String(stamp || 0),
         }).toString();
@@ -884,6 +897,7 @@ class TrackWindow {
         this.stuck = false;
         this.viaView = false;
         this.until = null;
+        this.loop = null;
         this.trailing = false;
         this.soundSaid = false;
         this.take = null;
@@ -937,6 +951,15 @@ class TrackWindow {
         this.playPickButton.title = "Play the selected stretch and stop at the end of it.";
         this.playPickButton.addEventListener("click", () => this.playPick());
         top.appendChild(this.playPickButton);
+        this.loopButton = element("button", "", "Loop selected");
+        this.loopButton.title = "Repeat the selected stretch. Click again to stop.";
+        this.loopButton.setAttribute("aria-pressed", "false");
+        this.loopButton.addEventListener("click", () => this.loopPick());
+        top.appendChild(this.loopButton);
+        this.exportButton = element("button", "", "Export selected");
+        this.exportButton.title = "Download the selected part of the track as a WAV.";
+        this.exportButton.addEventListener("click", () => this.exportPick());
+        top.appendChild(this.exportButton);
         this.timeLabel = element("span", "yue2-t-facts", "0:00 / 0:00");
         top.appendChild(this.timeLabel);
         this.fitButton = element("button", "", "Fit");
@@ -1001,6 +1024,14 @@ class TrackWindow {
         this.clearButton.title = "Forget the selection (Escape).";
         this.clearButton.addEventListener("click", () => this.clearPick());
         chosen.appendChild(this.clearButton);
+        const snapLabel = element("label", "yue2-t-knob");
+        this.snap = element("input");
+        this.snap.type = "checkbox";
+        this.snap.checked = true;
+        this.snap.addEventListener("change", () => this.paintButtons());
+        snapLabel.append(this.snap, document.createTextNode("Snap to grid"));
+        this.snapLabel = snapLabel;
+        chosen.appendChild(snapLabel);
         chosen.appendChild(element("span", "yue2-t-grow"));
         this.retakeButton = element("button", "", "Retake");
         this.retakeButton.title = "Sing the selected stretch again, as many takes as the node's "
@@ -1012,6 +1043,10 @@ class TrackWindow {
             + "score and the words of a section the cut empties go with it.";
         this.cutButton.addEventListener("click", () => this.addEdit("cut"));
         chosen.appendChild(this.cutButton);
+        this.audioButton = element("button", "", "Audio\u2026");
+        this.audioButton.setAttribute("aria-expanded", "false");
+        this.audioButton.addEventListener("click", () => this.showAudioTools(this.audioTools.hidden));
+        chosen.appendChild(this.audioButton);
         this.notesButton = element("button", "", "Notes\u2026");
         this.notesButton.title = NOTES_WHY;
         this.notesButton.addEventListener("click", () => this.openNotes());
@@ -1034,6 +1069,7 @@ class TrackWindow {
         this.undoButton.addEventListener("click", () => this.undo());
         chosen.appendChild(this.undoButton);
         left.appendChild(chosen);
+        left.appendChild(this.buildAudioTools());
 
         const knobs = element("div", "yue2-t-bar yue2-t-knobs");
         this.knobsRow = knobs;
@@ -1102,7 +1138,8 @@ class TrackWindow {
         this.canvas.addEventListener("wheel", (event) => this.wheeled(event), { passive: false });
         panel.addEventListener("keydown", (event) => {
             if (event.key !== " " && event.code !== "Space") return;
-            if (typing(event.target)) return;
+            if (typing(event.target) || event.target === this.loopButton
+                || event.target === this.exportButton) return;
             event.preventDefault();
             this.togglePlay();
         });
@@ -1126,6 +1163,10 @@ class TrackWindow {
             if (this.stopStyling()) {
                 return;
             }
+            if (!this.audioTools.hidden) {
+                this.showAudioTools(false);
+                return;
+            }
             if (this.sound) {
                 this.stopSound();
                 return;
@@ -1144,6 +1185,48 @@ class TrackWindow {
         this.observer = new ResizeObserver(() => this.resize());
         this.observer.observe(this.box);
         setTimeout(() => this.resize(), 0);
+    }
+
+    buildAudioTools() {
+        this.audioTools = element("form", "yue2-t-bar");
+        this.audioTools.hidden = true;
+        const label = element("label", "yue2-t-knob", "Gain (dB)");
+        this.gainInput = element("input", "yue2-t-level");
+        this.gainInput.type = "number";
+        [this.gainInput.min, this.gainInput.max] = list.GAIN_DB.map(String);
+        this.gainInput.step = "0.1";
+        this.gainInput.value = "-3";
+        this.gainInput.required = true;
+        label.appendChild(this.gainInput);
+        const gain = element("button", "", "Add gain");
+        gain.type = "submit";
+        this.audioTools.addEventListener("submit", (event) => {
+            event.preventDefault();
+            this.addAudioEdit("gain", this.gainInput.valueAsNumber);
+        });
+        const mute = element("button", "", "Add mute");
+        mute.type = "button";
+        mute.addEventListener("click", () => this.addAudioEdit("gain", null));
+        this.audioTools.append(label, gain, mute);
+        for (const [op, name, title] of [
+            ["fade_in", "Fade in", "Bring the selection up from silence."],
+            ["fade_out", "Fade out", "Bring the selection down to silence."],
+            ["normalize_peak", "Normalize peak",
+                "Set the highest sample in the selection to " + list.NORMALIZE_PEAK_DB + " dBFS."],
+        ]) {
+            const button = element("button", "", name);
+            button.type = "button";
+            button.title = title;
+            button.addEventListener("click", () => this.addAudioEdit(op));
+            this.audioTools.appendChild(button);
+        }
+        return this.audioTools;
+    }
+
+    showAudioTools(open) {
+        this.audioTools.hidden = !open;
+        this.audioButton.setAttribute("aria-expanded", String(open));
+        if (open) this.gainInput.focus();
     }
 
     wordsWidth(width, keep) {
@@ -1251,14 +1334,17 @@ class TrackWindow {
     }
 
     arrived() {
+        const previous = this.payload;
         this.payload = this.node.__yue2TrackDrawn || null;
         this.songFile = this.node.__yue2TrackSong || null;
         this.stamp = this.node.__yue2TrackStamp || 0;
         this.dropSound();
         this.playhead = 0;
-        this.view = null;
+        const audioEdit = list.AUDIO_EDITS.includes(this.payload?.kind);
+        if (!audioEdit || this.payload.was !== previous?.was) this.view = null;
         this.take = null;
-        this.selection = null;
+        this.selection = audioEdit ? list.selectSeconds(...this.payload.at) : null;
+        this.showAudioTools(false);
         this.lift = null;
         this.editing = null;
         this.wordArea = null;
@@ -1281,6 +1367,9 @@ class TrackWindow {
         if (at && this.payload.kind === "cut") {
             return "The cut took " + list.spanText(at[0], at[1]) + " out of the song."
                 + (dropped.length ? " Its words leave with it: " + dropped.join(", ") + "." : "");
+        }
+        if (at && list.AUDIO_EDITS.includes(this.payload.kind)) {
+            return list.describeAudioEdit(this.payload.kind, at, this.payload.db) + " applied.";
         }
         if (at && this.payload.kind === "move") {
             const placed = Array.isArray(this.payload.placed) ? this.payload.placed : at;
@@ -1311,7 +1400,7 @@ class TrackWindow {
                 + ". Listen to the takes, or keep another one.";
         }
         if (!this.hasScore()) return NO_SCORE_HERE;
-        return "The track is drawn. Select a stretch and press Retake or Cut.";
+        return "The track is drawn. Select a stretch to edit.";
     }
 
     adoptTakes() {
@@ -1510,6 +1599,11 @@ class TrackWindow {
         this.retakeButton.disabled = busy || !drawn || Boolean(why);
         this.cutButton.disabled = busy || !drawn || Boolean(why)
             || Boolean(list.whyNotCut(this.selection, this.hasScore()));
+        const audioWhy = drawn ? this.whyNotAudio() : NOT_DRAWN;
+        this.audioButton.disabled = busy || Boolean(audioWhy);
+        this.audioButton.title = audioWhy || "Adjust the volume of the selected audio.";
+        if (this.audioButton.disabled) this.showAudioTools(false);
+        this.snapLabel.hidden = !this.hasScore();
         this.notesButton.disabled = busy || !drawn || !this.payload?.score;
         this.notesButton.title = drawn && !this.payload?.score ? NO_NOTES_HERE : NOTES_WHY;
         this.goOnButton.disabled = busy || !drawn || !this.payload?.goes_on;
@@ -1523,12 +1617,19 @@ class TrackWindow {
         this.songsButton.disabled = busy;
         this.renderButton.disabled = busy;
         this.paintKnobs();
-        this.playButton.disabled = !this.songEntry();
+        if (this.loop && this.loop !== this.selection) this.stopSound();
+        const entry = this.songEntry();
+        const hasSound = Boolean(entry);
+        const canPlayPick = hasSound && Boolean(this.selection);
+        this.playButton.disabled = !hasSound;
         this.fitButton.disabled = !drawn || !this.view;
-        this.playPickButton.disabled = !this.selection || !this.songEntry();
+        this.playPickButton.disabled = !canPlayPick;
+        this.loopButton.disabled = !canPlayPick;
+        this.exportButton.disabled = !canPlayPick || !trackSound(entry)
+            || Math.max(0, this.selection.from) >= Math.min(this.total(), this.selection.to);
         this.slider.hidden = !drawn || !this.view;
         this.pickLabel.textContent = this.selection
-            ? "Selected: " + list.describeSelection(this.selection)
+            ? "Selected: " + list.describeSelection(this.selection, !this.snap.checked || !this.hasScore())
             : (drawn ? "Nothing selected" : "");
         this.clearButton.hidden = !this.selection;
         this.renderButton.classList.toggle("yue2-t-wait", !busy && this.waiting());
@@ -1578,6 +1679,10 @@ class TrackWindow {
     }
 
     aboutEdit(edit, at) {
+        if (list.AUDIO_EDITS.includes(edit.op)) {
+            return { head: list.describeAudioEdit(edit.op, edit.seconds, edit.db), facts: [],
+                     label: "Apply audio edit", why: RUN_WHY };
+        }
         const head = list.describeEdit(edit, at, list.barCount(this.grid())).slice(3);
         if (edit.op === "move") {
             const facts = [this.moveFact(edit), MOVE_HOW, MOVE_SEAMS];
@@ -1803,6 +1908,11 @@ class TrackWindow {
             if (pending) return this.aboutNotes(pending);
             if (last && this.aheadOfTheTrack(drawn, edits)) {
                 return this.aboutEdit(last, edits.length - 1);
+            }
+            const changed = changedEdits(drawn, edits);
+            if (changed.length && changed.every((edit) => list.AUDIO_EDITS.includes(edit.op))) {
+                return { head: "Audio edits to apply.", facts: [], label: "Apply audio edits",
+                         why: RUN_WHY };
             }
             return { head: "The list and the track no longer say the same thing.",
                      facts: [CATCHUP_SAID], label: NEXT_CATCHUP, why: RUN_WHY };
@@ -2988,7 +3098,7 @@ class TrackWindow {
         if (Math.abs(event.offsetX - this.drag.x) > DRAG_PX) this.drag.moved = true;
         if (!this.drag.moved) return;
         this.drag.alt = roll.modifiersOf(event).alt;
-        this.select(list.selectionBetween(this.grid(), this.drag.from, at, this.drag.alt), true);
+        this.select(this.selectionBetween(this.drag.from, at, this.drag.alt), true);
     }
 
     pointerUp(event) {
@@ -3015,7 +3125,9 @@ class TrackWindow {
         if (!drag) return;
         if (!drag.moved) {
             this.playhead = Math.max(0, Math.min(this.total(), drag.from));
-            if (this.sound) {
+            if (this.loop) {
+                this.stopSound();
+            } else if (this.sound) {
                 this.until = null;
                 this.disarmStop();
                 this.seekTo(this.playhead);
@@ -3023,8 +3135,13 @@ class TrackWindow {
             this.draw();
             return;
         }
-        this.select(list.selectionBetween(this.grid(), drag.from, this.atX(event.offsetX),
-            drag.alt));
+        this.select(this.selectionBetween(drag.from, this.atX(event.offsetX), drag.alt));
+    }
+
+    selectionBetween(from, to, alt) {
+        const clamp = (second) => Math.max(0, Math.min(this.total(), second));
+        return list.selectionBetween(this.snap.checked ? this.grid() : null,
+            clamp(from), clamp(to), alt);
     }
 
     placeText(second) {
@@ -3042,7 +3159,8 @@ class TrackWindow {
         this.paintButtons();
         if (!dragging && selection) {
             const why = list.whyNotEdit(selection, this.total()) || this.whyNotMore(selection);
-            this.setStatus(why || ("Selected " + list.describeSelection(selection) + "."),
+            this.setStatus(why || ("Selected "
+                + list.describeSelection(selection, !this.snap.checked || !this.hasScore()) + "."),
                 Boolean(why));
         }
         this.draw();
@@ -3366,7 +3484,7 @@ class TrackWindow {
         sound.addEventListener("playing", () => this.started(sound));
         sound.addEventListener("timeupdate", () => this.ticked(sound));
         sound.addEventListener("ended", () => {
-            if (this.player === sound) this.stopSound();
+            if (this.sound === sound && sound.ended && !this.stopAtEnd()) this.stopSound();
         });
         sound.addEventListener("error", () => this.soundFailed(sound));
         sound.src = url;
@@ -3414,8 +3532,15 @@ class TrackWindow {
     stopAtEnd() {
         const sound = this.player;
         if (this.until === null || !this.sound || !sound) return false;
+        if (sound.seeking) return false;
         if (sound.__yue2Wanted !== null && sound.__yue2Wanted !== undefined) return false;
-        if (sound.currentTime < this.until) return false;
+        if (sound.currentTime < this.until && !(this.loop && sound.ended)) return false;
+        if (this.loop) {
+            const trailing = this.trailing;
+            this.playSong(this.loop.from, null, this.loop);
+            this.trailing = trailing;
+            return true;
+        }
         const end = this.until;
         this.stopSound();
         this.playhead = end;
@@ -3426,12 +3551,12 @@ class TrackWindow {
     armStop() {
         this.disarmStop();
         if (this.until === null || !this.sound || !this.player) return;
-        if (this.stopAtEnd()) return;
         const rate = this.player.playbackRate || 1;
-        const left = (this.until - this.player.currentTime) / (rate > 0 ? rate : 1);
+        const at = this.player.currentTime;
+        const left = (this.until - at) / (rate > 0 ? rate : 1);
         this.timer = setTimeout(() => {
             this.timer = null;
-            this.stopAtEnd();
+            if (!this.stopAtEnd() && this.loop && this.player.currentTime > at) this.armStop();
         }, Math.max(10, left * 1000));
     }
 
@@ -3446,12 +3571,14 @@ class TrackWindow {
         this.disarmStop();
         this.sound = null;
         this.until = null;
+        this.loop = null;
         this.stuck = false;
         if (this.player) {
             this.player.pause();
             this.player.__yue2Wanted = null;
         }
         if (this.playButton) this.playButton.textContent = "Play";
+        this.loopButton?.setAttribute("aria-pressed", "false");
     }
 
     dropSound() {
@@ -3464,7 +3591,8 @@ class TrackWindow {
     seekTo(second) {
         const sound = this.player;
         if (!sound) return;
-        const at = Math.max(0, Math.min(Math.max(0, this.total() - 0.05), second || 0));
+        const tail = this.total() - (this.loop ? 0 : 0.05);
+        const at = Math.max(0, Math.min(tail, second || 0));
         if (sound.__yue2Wanted !== null && sound.__yue2Wanted !== undefined) {
             sound.__yue2Wanted = at;
             return;
@@ -3477,9 +3605,18 @@ class TrackWindow {
         const at = sound.__yue2Wanted;
         if (at === null || at === undefined) return;
         sound.__yue2Wanted = null;
-        const room = Number.isFinite(sound.duration) ? Math.max(0, sound.duration - 0.05) : at;
-        const to = Math.min(at, room);
-        if (Math.abs(sound.currentTime - to) > 0.05) sound.currentTime = to;
+        const loop = this.sound === sound ? this.loop : null;
+        const duration = Number.isFinite(sound.duration) ? sound.duration : Infinity;
+        let to = Math.min(at, Math.max(0, duration - (loop ? 0 : 0.05)));
+        if (loop) {
+            this.until = Math.min(this.until, duration);
+            if (this.until <= loop.from) {
+                this.stopSound();
+                return;
+            }
+            if (to >= this.until) to = loop.from;
+        }
+        if (loop || Math.abs(sound.currentTime - to) > 0.05) sound.currentTime = to;
         if (this.player === sound) this.armStop();
     }
 
@@ -3489,10 +3626,11 @@ class TrackWindow {
         if (!this.viaView && (code === 2 || code === 4)
             && String(sound.currentSrc || sound.src).includes(SOUND_ROUTE)) {
             this.viaView = true;
-            const at = this.playhead;
+            const loop = this.loop;
+            const at = sound.__yue2Wanted ?? this.playhead;
             const until = this.until;
             this.dropSound();
-            this.playSong(at, until);
+            this.playSong(at, until, loop);
             return;
         }
         const why = SOUND_FAULTS[code] || "the browser gave no reason";
@@ -3505,7 +3643,31 @@ class TrackWindow {
         this.playSong(this.selection.from, this.selection.to);
     }
 
-    playSong(from, until) {
+    loopPick() {
+        if (this.loop) {
+            this.stopSound();
+        } else if (this.selection) {
+            this.playSong(this.selection.from, null, this.selection);
+        }
+    }
+
+    exportPick() {
+        if (this.exportButton.disabled) return;
+        const query = new URLSearchParams({
+            name: this.songEntry().filename,
+            start: String(this.selection.from),
+            stop: String(this.selection.to),
+        });
+        const route = SOUND_ROUTE + "/selection?" + query.toString();
+        const link = document.createElement("a");
+        link.href = api.apiURL ? api.apiURL(route) : route;
+        link.download = "";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+
+    playSong(from, until, loop = null) {
         const url = soundUrl(this.songEntry(), this.stamp, this.viaView);
         if (!url) {
             this.saySound("This run wrote no sound to play: the song could not be remembered.",
@@ -3513,15 +3675,25 @@ class TrackWindow {
             return;
         }
         const sound = this.sounder(url);
-        const at = Math.max(0, Math.min(Math.max(0, this.total() - 0.05), from || 0));
-        this.until = typeof until === "number" && until > at ? until : null;
+        const total = this.total();
+        const duration = Number.isFinite(sound.duration) ? sound.duration : total;
+        const tail = loop ? Math.min(total, duration) : total - 0.05;
+        const end = loop ? Math.min(loop.to, tail) : until;
+        if (loop && end <= loop.from) {
+            this.stopSound();
+            return;
+        }
+        const start = Math.max(0, Math.min(tail, from || 0));
+        const at = loop && (start < loop.from || start >= end) ? loop.from : start;
+        this.until = typeof end === "number" && end > at ? end : null;
+        this.loop = loop;
         this.asked += 1;
         const mine = this.asked;
         if (this.player && this.player !== sound) this.player.pause();
         this.player = sound;
         if (sound.readyState >= 1) {
             sound.__yue2Wanted = null;
-            if (Math.abs(sound.currentTime - at) > 0.05) sound.currentTime = at;
+            if (loop || Math.abs(sound.currentTime - at) > 0.05) sound.currentTime = at;
         } else {
             sound.__yue2Wanted = at;
         }
@@ -3531,6 +3703,7 @@ class TrackWindow {
         this.trailing = true;
         this.hushSound();
         this.playButton.textContent = "Stop";
+        this.loopButton.setAttribute("aria-pressed", String(Boolean(loop)));
         this.follow(sound, mine);
         this.armStop();
         const going = sound.play();
@@ -3570,7 +3743,7 @@ class TrackWindow {
                 if (!nudged && !sound.paused) {
                     nudged = true;
                     since = performance.now();
-                    this.seekTo(now);
+                    if (sound.__yue2Wanted === null) this.seekTo(now);
                 } else {
                     this.stuck = true;
                     this.saySound(STUCK_SAID, true);
@@ -3586,11 +3759,8 @@ class TrackWindow {
         const drawn = list.readEdits(this.payload.edits || "", nodeTakes(this.node));
         const mine = nodeList(this.node);
         if (drawn.error || mine.error) return "";
-        const spelled = (edit) => list.writeEdits([{ ...edit, take: null }]);
-        let shared = 0;
-        while (shared < drawn.edits.length && shared < mine.edits.length
-            && spelled(drawn.edits[shared]) === spelled(mine.edits[shared])) shared += 1;
-        const apart = drawn.edits.slice(shared).concat(mine.edits.slice(shared));
+        const apart = changedEdits(drawn.edits, mine.edits).filter(
+            (edit) => !list.AUDIO_EDITS.includes(edit.op));
         if (!apart.length) return "";
         if (apart.some((edit) => edit.op === "cut")) return RENDER_FIRST_CUT;
         if (apart.some((edit) => edit.op === "extend")) return RENDER_FIRST_GO_ON;
@@ -3599,6 +3769,45 @@ class TrackWindow {
         if (apart.some((edit) => edit.op === "restyle")) return RENDER_FIRST_RESTYLE;
         if (selection.first === undefined || selection.first === null) return RENDER_FIRST_SECONDS;
         return "";
+    }
+
+    whyNotAudio() {
+        const pick = this.selection;
+        if (!pick || Math.max(0, pick.from) >= Math.min(this.total(), pick.to)) {
+            return "Select audio on the waveform first.";
+        }
+        if (this.take === BEFORE) return "Choose a take or undo the last edit first.";
+        const mine = nodeList(this.node);
+        const drawn = list.readEdits(this.payload.edits, nodeTakes(this.node));
+        if (mine.error || drawn.error) return mine.error || drawn.error;
+        const shown = this.shownTake();
+        const visible = shown && !shown.kept && this.take !== null
+            ? list.withTake(drawn.edits, drawn.edits.length - 1, shown.index) : drawn.edits;
+        return changedEdits(visible, mine.edits, true).some((edit) => !list.AUDIO_EDITS.includes(edit.op))
+            ? "Press Render to apply the other edits before selecting audio." : "";
+    }
+
+    addAudioEdit(op, db) {
+        if (this.working || !this.payload) return;
+        const why = this.whyNotAudio();
+        if (why) {
+            this.setStatus(why, true);
+            return;
+        }
+        const { edits } = nodeList(this.node);
+        let made;
+        try {
+            made = list.audioEditFor(this.selection, op, db);
+        } catch (error) {
+            this.setStatus(error.message, true);
+            return;
+        }
+        writeList(this.node, [...edits, made]);
+        paintSummary(this.node);
+        this.showAudioTools(false);
+        this.refresh();
+        this.setStatus(list.describeAudioEdit(made.op, made.seconds, made.db) + " is on the list. "
+            + BY_ITSELF);
     }
 
     addEdit(op) {
@@ -3736,7 +3945,8 @@ class TrackWindow {
     }
 
     showTake(index) {
-        const at = this.sound ? this.playhead : null;
+        const at = this.sound ? (this.sound.__yue2Wanted ?? this.sound.currentTime) : null;
+        const loop = this.loop;
         const until = this.until;
         const fromTakes = this.takesRow.contains(document.activeElement);
         this.take = index;
@@ -3759,7 +3969,7 @@ class TrackWindow {
                 + (mine ? " Nothing is sung again for it: keep it with the button below, and the "
                     + "song this node hands on is built on it." : " " + OTHER_LIST));
         }
-        if (at !== null) this.playSong(at, until);
+        if (at !== null) this.playSong(at, until, loop);
     }
 
     dropLast() {
@@ -3820,6 +4030,7 @@ const STYLE = `
     background: var(--comfy-input-bg, #2b2b2b); border: 1px solid var(--border-color, #4e4e4e); }
 .yue2-track button { cursor: pointer; }
 .yue2-track button:hover { background: var(--comfy-menu-bg, #353535); border-color: #6a6a6a; }
+.yue2-track button[aria-pressed="true"],
 .yue2-track button.yue2-t-go { background: #3B7DD8; border-color: #3B7DD8; color: #fff; }
 .yue2-track button.yue2-t-wait { box-shadow: 0 0 0 2px rgba(240, 176, 88, 0.85);
     animation: yue2-t-pulse 1.6s ease-in-out infinite; }
@@ -3836,6 +4047,7 @@ const STYLE = `
 .yue2-t-picks { margin-top: 5px; }
 .yue2-t-knobs { margin-top: -2px; gap: 12px; }
 .yue2-t-knob { display: inline-flex; align-items: center; gap: 6px; }
+.yue2-t-level { width: 5em; }
 .yue2-t-knoblabel { font-size: 12px; color: var(--descrip-text, #999); }
 .yue2-t-knobslide { width: 92px; accent-color: #3B7DD8; }
 .yue2-t-knobsaid { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 66px;

@@ -1,4 +1,5 @@
 import { ask, confirmed, element, frame, installStyle } from "./yue2_controls.js";
+import { AUDIO_EDITS, describeAudioEdit } from "./yue2_editlist.js";
 import * as roll from "./yue2_roll.js";
 
 const ROUTE = "/yue2/songs";
@@ -138,6 +139,7 @@ function what(row) {
     return marks.map((mark) => {
         const at = Array.isArray(mark.at) ? mark.at : [0, 0];
         if (mark.op === "cut") return "cut " + where(mark) + DOT + "-" + roll.clock(mark.took || 0);
+        if (AUDIO_EDITS.includes(mark.op)) return describeAudioEdit(mark.op, at, mark.db);
         const did = mark.op === "words" ? "new words " : mark.op === "notes" ? "new notes "
             : mark.op === "extend" ? "went on " : mark.op === "move" ? "moved "
             : mark.op === "break" ? "break " : mark.op === "restyle" ? "style " : "retake ";

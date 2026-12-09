@@ -72,9 +72,12 @@ from . import grid, ops
 MAX_TAKES = 4
 """The most takes one edit may ask for at a time. Suno offers two; four is room to choose without a long wait."""
 
-OPS = ("retake", "cut", "words", "notes", "extend", "move", "break", "restyle")
+AUDIO_EDITS = ("gain", "fade_in", "fade_out", "normalize_peak")
+"""Edits applied to the selected samples without moving anything in the song."""
 
-ONE_TAKE = ("cut", "move")
+OPS = ("retake", "cut", "words", "notes", "extend", "move", "break", "restyle", *AUDIO_EDITS)
+
+ONE_TAKE = ("cut", "move", *AUDIO_EDITS)
 """The edits that sing nothing new, so they have no seed and come out one way."""
 
 WRITTEN = ("extend", "break", "restyle")
@@ -281,6 +284,8 @@ class Edit:
     song and an empty tuple switches adapters off. ``lora_files`` is filled
     by the node with the live file identities before any cache lookup; it
     is never trusted from the workflow or written into its widget.
+
+    ``db`` is a gain edit's level change in decibels. None mutes the range.
     """
 
     op: str
@@ -304,6 +309,7 @@ class Edit:
     also: tuple | None = None
     loras: tuple | None = None
     lora_files: tuple = ()
+    db: float | None = None
 
     def seeds(self) -> tuple:
         """The seed of every take this edit asks for, counted on from its own."""
@@ -404,6 +410,11 @@ to fade into: anywhere else the two sides are already joined with a crossfade.
 It is laid on the sound after the singing, so changing it costs nothing that
 was already sung."""
 
+GAIN_DB = (-24.0, 12.0)
+
+NORMALIZE_PEAK_DB = -1.0
+"""The sample peak that a normalization edit sets across all channels."""
+
 SEED_LIMIT = 2 ** 53
 
 SEED_RANGE = ("{}: the seed is not between 0 and 2**53 - 1, the numbers the track window can write "
@@ -442,6 +453,8 @@ def _range(item, index: int, op: str = "retake"):
         raise ValueError(MOVE_WHERE.format(where))
     if op == "restyle" and (bars is None or seconds is not None):
         raise ValueError(RESTYLE_WHERE.format(where))
+    if op in AUDIO_EDITS and bars is not None:
+        raise ValueError("{} adjusts the selected audio in seconds.".format(where))
     if op in ("words", "notes") and bars is None and seconds is None:
         return None, None
     if op == "notes" and seconds is not None:
@@ -634,9 +647,8 @@ def _edit(item, index: int, takes: int) -> Edit:
         raise ValueError("{} is not an object with an 'op' in it.".format(where))
     op = item.get("op")
     if op not in OPS:
-        raise ValueError("{} asks for '{}', which is not something an edit does. It is 'retake', "
-                         "'cut', 'words', 'notes', 'extend', 'move', 'break' or 'restyle'.".format(
-                             where, op))
+        raise ValueError("{} asks for '{}', which is not something an edit does. Choose from {}."
+                         .format(where, op, ", ".join(OPS)))
     bars, seconds = _range(item, index, op)
     loras = None
     if item.get("loras") is not None:
@@ -646,6 +658,13 @@ def _edit(item, index: int, takes: int) -> Edit:
     if op == "cut":
         return Edit(op=op, bars=bars, seconds=seconds, seed=0, takes=1, take=None,
                     fade=_measure(item, "fade", where, "the fade", FADE))
+    if op in AUDIO_EDITS:
+        db = None
+        if op == "gain":
+            if "db" not in item:
+                raise ValueError("{} needs a gain in dB or null to mute.".format(where))
+            db = _measure(item, "db", where, "the gain in dB", GAIN_DB)
+        return Edit(op=op, bars=None, seconds=seconds, seed=0, takes=1, take=None, db=db)
     if op == "move":
         if item.get("to") is None:
             raise ValueError(MOVE_WHERE.format(where))
@@ -769,6 +788,8 @@ def written(edits) -> str:
                 item["at"] = edit.at
         if edit.op == "restyle":
             item.update(_restyled_fields(edit))
+        if edit.op == "gain":
+            item["db"] = edit.db
         if edit.op in ("retake", "words", "notes", "extend", "break", "restyle"):
             item["seed"] = edit.seed
             item["takes"] = edit.takes
@@ -806,6 +827,15 @@ def opened(song, clock, sheet=None) -> State:
         sheet = notation.read(song.score)
     return State(lyrics=song.lyrics, score=song.score, sheet=sheet,
                  clock=None if sheet is None else clock, frames=song.frames)
+
+
+def sample_span(seconds, rate: int, length: int) -> tuple:
+    """The selected seconds rounded to samples and clipped to the actual audio."""
+    duration = length / rate
+    start, stop = (round(max(0.0, min(second, duration)) * rate) for second in seconds)
+    if start >= stop:
+        raise ValueError("Select a stretch of audio within the song.")
+    return start, stop
 
 
 def _frames(state: State, edit: Edit, span=None):
@@ -1403,6 +1433,11 @@ def plan(state: State, edit: Edit, span=None, level=None) -> Step:
         return _break(state, edit)
     if edit.op == "restyle":
         return _restyle(state, edit)
+    if edit.op in AUDIO_EDITS:
+        duration = state.frames * FRAME_SECONDS
+        start, stop = (round(min(second, duration) / FRAME_SECONDS) for second in edit.seconds)
+        return Step(kind=edit.op, start=start, stop=stop, bars=None, lyrics=state.lyrics,
+                    score=state.score, dropped=(), notices=())
     start, stop = _frames(state, edit, span)
     if edit.op == "words":
         rewrite = ops.change_words(state.lyrics, edit.lines[0], edit.lines[1], edit.text)
@@ -1458,6 +1493,8 @@ def after(state: State, step: Step, count: int, score: str | None = None, sung=(
     lie as ``laid``, the take's ``Laid``, put them, then as ``sung`` left
     them, as a move's do.
     """
+    if step.kind in AUDIO_EDITS:
+        return state
     if step.kind == "restyle":
         sheet = notation.read(score)
         clock = grid.after_restyle(state.clock, laid.lines, grid.starts_of(sheet), laid.stretches,
@@ -1524,6 +1561,8 @@ def _spelled(edit: Edit, seed) -> dict:
         item.update(_restyled_fields(edit))
         if edit.lora_files:
             item["lora_files"] = [list(identity) for identity in edit.lora_files]
+    if edit.op == "gain":
+        item["db"] = edit.db
     for key, value in (("vary", edit.vary), ("guide", edit.guide)):
         if value is not None:
             item[key] = value

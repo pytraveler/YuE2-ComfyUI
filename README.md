@@ -1249,12 +1249,22 @@ have their third verse. The window lays the words on the score's sections by the
 same rule the node uses.*
 
 - **Selecting.** A drag selects whole bars and snaps to them, and with Alt
-  held, beats. A click on the section strip selects a section, either end of a
-  selection can be dragged, and `Clear` or Escape drops it. The wheel zooms,
+  held, beats. Turn off `Snap to grid` to select by time. A click on the
+  section strip selects a section, either end of a selection can be dragged,
+  and `Clear` or Escape drops it. The wheel zooms,
   Shift with the wheel and the slider scroll, and `Fit` shows the whole song.
 - **Playing.** Space or `Play` plays from the cursor or the selection, and
-  `Play selected` stops at the end of it. Escape stops the sound first, then
-  puts a message away, then clears the selection, and closes the window last.
+  `Play selected` stops at its end. `Loop selected` repeats the selection and
+  carries the play position across takes. If a shorter take ends within the
+  selection, the loop uses the part that fits. Escape stops the sound first,
+  then puts a message away, clears the selection, and closes the window last.
+- **Audio edits.** With a selection, open `Audio...` to add gain or mute it.
+  `Fade in` and `Fade out` fade across the whole selection. `Normalize peak`
+  sets its peak to -1 dBFS with one gain for all channels. Click `Render` to
+  apply the edits. To undo, click `Undo last edit` and then `Render`.
+- **Exporting.** `Export selected` downloads the selected part of the track
+  on screen as a 16-bit PCM WAV. For a bar that starts before the recording,
+  the download begins at the first audio sample.
 - **Singing.** The buttons write an edit onto the node's list and sing
   nothing. `Render` runs this node alone, so several edits go in one run and a
   slip of the mouse costs no minute of the card. A blue box over the takes says

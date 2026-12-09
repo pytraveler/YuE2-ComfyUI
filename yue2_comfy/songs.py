@@ -162,6 +162,8 @@ class Song:
     runs of the song before it with runs of the edit's own. 'latents' is the
     acoustic stage's result, frames x 64 float32 as little-endian bytes.
     'sample_rate', 'channels' and 'samples' describe the audio it became.
+    'mix_pcm' holds the rendered float samples of a waveform edit. A decode
+    of the latents alone cannot restore those edits.
 
     The rest is what a picker shows. 'parent' is the song this one was edited
     from and 'root' the first of that line, both empty for a song straight
@@ -193,6 +195,7 @@ class Song:
     edit: list = dataclasses.field(default_factory=list)
     peaks: bytes = b""
     body: bytes = b""
+    mix_pcm: bytes = b""
 
     @property
     def frames(self) -> int:
@@ -203,7 +206,7 @@ class Song:
         tokens = (self.prefix.itemsize * len(self.prefix) + self.codec.itemsize * len(self.codec)
                   + (0 if self.negative is None else self.negative.itemsize * len(self.negative)))
         text = len(self.style) + len(self.lyrics) + len(self.score)
-        return len(self.latents) + tokens + text + 1024
+        return len(self.latents) + len(self.mix_pcm) + tokens + text + 1024
 
     def check(self) -> None:
         """Refuse a song whose parts do not fit together, with a ValueError saying which.
@@ -233,6 +236,8 @@ class Song:
             raise ValueError("the noise covers {} frames of {}".format(covered, frames))
         if self.sample_rate < 1 or self.channels < 1 or self.samples < 1:
             raise ValueError("a song needs a sample rate, channels and samples")
+        if self.mix_pcm and len(self.mix_pcm) != self.channels * self.samples * 4:
+            raise ValueError("the saved mix does not match the song's length and channels")
         if len(self.peaks) != len(self.body):
             raise ValueError("a song's picture is a peak and a body for every slice")
         for name in (self.parent, self.root):
@@ -313,6 +318,8 @@ def _marks(edits) -> list:
                      "seed": None if seed is None else normalize_seed(seed),
                      "took": round(float(mark.get("took") or 0.0), 3),
                      "was": _said(mark.get("was")), "now": _said(mark.get("now"))})
+        if mark.get("op") == "gain":
+            kept[-1]["db"] = mark.get("db")
     return kept
 
 
@@ -515,6 +522,8 @@ def _entries(song: Song) -> list:
                 ("latents.f32", song.latents)]
     if song.negative is not None:
         entries.append(("negative.i32", _little(song.negative)))
+    if song.mix_pcm:
+        entries.append(("mix.f32", song.mix_pcm))
     return entries
 
 
@@ -536,7 +545,8 @@ def _unpacked(archive: zipfile.ZipFile):
         parent=str(meta.get("parent") or ""), root=str(meta.get("root") or ""),
         created=float(meta.get("created") or 0.0), edit=_marks(meta.get("edit")),
         peaks=archive.read("peaks.u8") if "peaks.u8" in held else b"",
-        body=archive.read("body.u8") if "body.u8" in held else b"")
+        body=archive.read("body.u8") if "body.u8" in held else b"",
+        mix_pcm=archive.read("mix.f32") if "mix.f32" in held else b"")
     song.check()
     return song
 
@@ -1176,19 +1186,23 @@ def listing(limit: int = 0) -> list:
     return store().listing(limit)
 
 
-def remember(waveform, sample_rate, song: Song) -> str:
+def remember(waveform, sample_rate, song: Song, *, mixed: bool = False) -> str:
     """Keep *song* under the key of *waveform*, and return the key.
 
-    The sound goes beside it when the store is asked to keep sounds, and it
-    is this sound, the one the key was made of, so opening the song again
-    gives back the file the node handed on rather than a decode of it.
+    The sound goes beside it when the store is asked to keep sounds. A mixed
+    song needs its audio inside the song file, since a decode cannot recover
+    edits that work on samples. The same sound as its parent needs no copy.
     """
     began = time.perf_counter()
     name = key(waveform, sample_rate)
+    if mixed:
+        if name == song.parent:
+            return name
+        song = dataclasses.replace(song, mix_pcm=_floats(waveform))
     store().put(name, song)
     log.info("[yue2_comfy.songs] remembered for editing as %s: %d frames, %.1f MB, in %.2f s",
              name[:12], song.frames, song.size() / 1e6, time.perf_counter() - began)
-    if store().wants_sound():
+    if not mixed and store().wants_sound():
         sound_keep(name, waveform, song.sample_rate)
     return name
 
@@ -1292,6 +1306,14 @@ def sound_of(name: str):
     log.info("[yue2_comfy.songs] the sound of %s came off the disk: %.1f s of it in %.2f s",
              name[:12], int(waveform.shape[-1]) / float(rate), time.perf_counter() - began)
     return {"waveform": waveform, "sample_rate": int(rate)}
+
+
+def mixed_waveform(song: Song):
+    """The exact float samples saved with a waveform edit, in ComfyUI's shape."""
+    import torch
+
+    return torch.frombuffer(_numbers("f", song.mix_pcm), dtype=torch.float32).reshape(
+        1, song.channels, song.samples)
 
 
 def canonical(name: str) -> str:

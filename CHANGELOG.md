@@ -7,6 +7,25 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.19.1 - 2026-12-10
+
+### Added
+
+- **YuE2-VAE-RS x3 v3.1 and v3.2** from Ruach Studio and Viktor Zhuromskyy.
+  Choose `rs_x3_v3.1` or `rs_x3_v3.2` in the `vae` field of `YuE2 Options`.
+  In Ruach Studio's tests, v3.1 reduced high-frequency artifacts with nearly
+  the same reconstruction fidelity as v1. v3.2 reduced them further at the
+  cost of fidelity. [#19](https://github.com/pytraveler/YuE2-ComfyUI/issues/19)
+- Each decoder needs its own 803 MB FP32 file. If downloads are enabled, the
+  pack fetches the selected file and checks its SHA-256. With
+  `YuE2 Decode Latents`, you can hear the same performance through either decoder.
+  [Decoder files](https://huggingface.co/goldhub/YuE2-RS-Finetunes/tree/main/VAE-RS)
+
+### Compatibility
+
+- `standard` is the default. Restart ComfyUI and refresh the browser after
+  updating. Workflows that select either new decoder require 0.20.0 or later.
+
 ## 0.19.0 - 2026-12-09
 
 ### Added

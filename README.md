@@ -1591,8 +1591,8 @@ when this node is not on the graph at all.
 - `max_seconds` -- the length ceiling. `0` works it out from the lyrics. See
   [Song length](#song-length).
 - `vae` -- `standard` for listening, `legacy` to reproduce published benchmark
-  numbers. `rs_x3_v1` and `rs_x3_v2` select Ruach Studio's optional FP32
-  decoders for the same performance, each with a separate 803 MB download.
+  numbers. `rs_x3_v1`, `rs_x3_v2`, `rs_x3_v3.1` and `rs_x3_v3.2` select Ruach
+  Studio's optional FP32 decoders. Each needs its own 803 MB file.
 - `device`, `keep_model_loaded` -- where the model runs and whether it stays
   resident between runs.
 - `attention_backend` -- the attention kernel for writing the score and
@@ -1873,8 +1873,9 @@ decoder, not the checkpoint.
 | `YuE2-3B/qwen.tiktoken` | 2.4 MB | [m-a-p/YuE2-3B](https://huggingface.co/m-a-p/YuE2-3B) |
 
 VAE-RS is selected in `YuE2 Options` under `vae`, independently of `checkpoint`.
-The two files are `YuE2-VAE-RS-x3_v1.safetensors` and
-`YuE2-VAE-RS-x3_v2.safetensors`, published by
+The decoder files are `YuE2-VAE-RS-x3_v1.safetensors`,
+`YuE2-VAE-RS-x3_v2.safetensors`, `YuE2-VAE-RS-x3_v3.1.safetensors` and
+`YuE2-VAE-RS-x3_v3.2.safetensors`, published by
 [Ruach Studio and Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-RS-Finetunes/tree/main/VAE-RS).
 They are downloaded into `ComfyUI/models/YuE2/VAE-RS/` only when selected;
 with `download` at `off`, place the file there or in a configured `models/vae`

@@ -52,7 +52,7 @@ LM_REPO = "m-a-p/YuE2-3B"
 VAE_REPO = "m-a-p/YuE2-Vae"
 VAE_LEGACY_REPO = "m-a-p/YuE2-Vae-legacy"
 VAE_RS_REPO = "goldhub/YuE2-RS-Finetunes"
-VAE_RS_REVISION = "51df2593317e9b132161f3e5a5c7fa62674c22ce"
+VAE_RS_REVISION = "0018f940fe3aa50013c39fb6663f5130aa922f2b"
 VAE_RS_DIRNAME = "VAE-RS"
 VAE_RS_BYTES = 803071224
 VAE_RS_VARIANTS = {
@@ -60,6 +60,10 @@ VAE_RS_VARIANTS = {
                  "a88c8da0d0913115953196b01aaf770ea128ab224bde090a8f34ee46db3bb039"),
     "rs_x3_v2": ("YuE2-VAE-RS-x3_v2.safetensors", "155030",
                  "114da484c564a265a694f019d0715cde2f87da88815a054f72ce77c5250f1a0c"),
+    "rs_x3_v3.1": ("YuE2-VAE-RS-x3_v3.1.safetensors", "4344",
+                   "dc4fbc4324bbd5dd5cb028f13bc715a5b7a48762e286323db57e415dbab03e6f"),
+    "rs_x3_v3.2": ("YuE2-VAE-RS-x3_v3.2.safetensors", "59956",
+                   "7c104c734fc92cc14c6b59a43f332e25fc2693d4e322be3b468ab426458a0602"),
 }
 REPACK_REPO = "Comfy-Org/YuE2"
 WRITER_REPO = "unsloth/Qwen3.5-4B-GGUF"

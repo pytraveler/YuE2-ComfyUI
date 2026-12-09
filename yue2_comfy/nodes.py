@@ -129,9 +129,10 @@ VAE_TOOLTIP = (
     "published benchmark numbers were measured with; use it only to reproduce those. "
     "They are different weights of the same size, and the same latents decoded by "
     "each will not sound identical.\n\n"
-    "'rs_x3_v1' and 'rs_x3_v2' select Ruach Studio's optional FP32 decoders of "
-    "the same latents. Each needs a separate 803 MB file. Missing files are "
-    "downloaded only when downloads are enabled."
+    "The 'rs_x3' choices use Ruach Studio's optional FP32 decoders. 'rs_x3_v3.1' "
+    "reduces high-frequency artifacts. 'rs_x3_v3.2' reduces them further at the "
+    "cost of reconstruction fidelity. Each needs its own 803 MB file. Missing "
+    "files are downloaded only when downloads are enabled."
 )
 
 KEEP_TOOLTIP = (

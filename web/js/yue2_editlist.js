@@ -13,7 +13,7 @@ export const MELODIES = ["same", "new"];
 
 export const OCTAVES = [-1, 0, 1];
 
-export const STYLE_LONGEST = 1000;
+export const STYLE_LONGEST = 4000;
 
 export const BREAK_BARS = [1, 16];
 
@@ -149,17 +149,21 @@ function rangeOf(item, where, op) {
     return { bars: null, seconds: [chosen[0], chosen[1]] };
 }
 
+export function styleLengthError(style, where) {
+    const length = [...style].length;
+    if (length <= STYLE_LONGEST) return "";
+    return where + " gives a style of " + length + " characters, and it may have "
+        + STYLE_LONGEST + ".";
+}
+
 function restyling(item, where, bars) {
     let style = given(item, "style");
     if (typeof style !== "string" || PY_SPACE.test(style)) {
         throw new Error(where + " gives no style to sing in.");
     }
     style = style.replace(PY_EDGES, "");
-    const length = [...style].length;
-    if (length > STYLE_LONGEST) {
-        throw new Error(where + " gives a style of " + length + " characters, and it may have "
-            + STYLE_LONGEST + ".");
-    }
+    const tooLong = styleLengthError(style, where);
+    if (tooLong) throw new Error(tooLong);
     const melody = given(item, "melody") === null ? "same" : given(item, "melody");
     if (!MELODIES.includes(melody)) {
         throw new Error(where + " asks for the melody '" + melody + "'; it is 'same' or 'new'.");

@@ -2790,6 +2790,11 @@ class TrackWindow {
             this.setStatus("Write the style to sing these bars in first.", true);
             return;
         }
+        const tooLong = list.styleLengthError(made.style, "This edit");
+        if (tooLong) {
+            this.setStatus(tooLong, true);
+            return;
+        }
         if (made.melody === "new" && !list.wholeSections(this.grid(), made.bars[0], made.bars[1])) {
             this.setStatus(NEW_WHOLE, true);
             return;

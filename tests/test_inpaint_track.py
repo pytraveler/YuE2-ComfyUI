@@ -400,7 +400,7 @@ def test_a_restyle_reads_as_the_window_writes_it_and_writes_back_the_same():
     ({"bars": None, "seconds": [1.0, 4.0]}, "it selects bars, not seconds"),
     ({"style": "  "}, "gives no style"),
     ({"style": None}, "gives no style"),
-    ({"style": "x" * 1001}, "1001 characters"),
+    ({"style": "x" * 4001}, "4001 characters, and it may have 4000"),
     ({"melody": "rap"}, "the melody 'rap'"),
     ({"octave": 2}, "moves the voice 2 octaves"),
     ({"octave": 0.5}, "the octave is not a whole number"),
@@ -447,10 +447,16 @@ def test_a_restyle_of_the_same_notes_sings_the_song_s_own_score_over_any_bars():
         track.restyle_spans(state, step, notation.head(TWICE, 10))
 
 
-def test_a_restyle_reaching_the_end_of_the_song_sings_the_other_song_whole():
+@pytest.mark.parametrize("first,style", [(10, "soft folk"), (0, "x" * 2153)],
+                         ids=["ending", "whole-song-with-long-style"])
+def test_a_restyle_reaching_the_end_of_the_song_sings_the_other_song_whole(first, style):
     state = twice_state()
-    step = track.plan(state, restyle(bars=[10, 12]))
-    assert track.restyle_reach(state, step, state.sheet, ((10, 12),)) == (12, None)
+    edit = restyle(bars=[first, 12], style=style, octave=-1)
+    assert (edit.style, edit.octave) == (style, -1)
+    step = track.plan(state, edit)
+    spans = track.restyle_spans(state, step, step.score)
+    assert spans == ((first, 12),)
+    assert track.restyle_reach(state, step, state.sheet, spans) == (12, None)
 
 
 @pytest.mark.parametrize("fields,says", [

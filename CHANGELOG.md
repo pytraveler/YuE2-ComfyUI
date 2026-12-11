@@ -7,6 +7,20 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.19.2 - 2026-12-12
+
+### Fixed
+
+- **Long style descriptions in `YuE2 Edit Track`.** `Style...` accepts up to
+  4,000 characters, up from 1,000. You can keep the original tags when
+  re-singing the whole track with `Same notes` and `An octave down`. The
+  editor checks the length before adding the edit to the list.
+
+### Compatibility
+
+- Restart ComfyUI and refresh the browser after updating. A workflow with
+  more than 1,000 characters in a `Style...` edit requires 0.19.2 or later.
+
 ## 0.19.1 - 2026-12-10
 
 ### Added
@@ -24,7 +38,7 @@ finds is published as the release notes, English above Russian.
 ### Compatibility
 
 - `standard` is the default. Restart ComfyUI and refresh the browser after
-  updating. Workflows that select either new decoder require 0.20.0 or later.
+  updating. Workflows that select either new decoder require 0.19.1 or later.
 
 ## 0.19.0 - 2026-12-09
 

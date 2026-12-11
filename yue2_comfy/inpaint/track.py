@@ -190,7 +190,7 @@ in the style left a woman's song in her register in six songs sung in it of
 six, and the score moved an octave toward the new voice moved the voice in
 every one, measured on 2026-10-21. The owner heard the singer change."""
 
-STYLE_LONGEST = 1000
+STYLE_LONGEST = 4000
 """The most characters a restyle's style may hold: far more than any style the model was taught on."""
 
 RESTYLE_PAST = 2

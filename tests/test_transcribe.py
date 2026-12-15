@@ -113,7 +113,8 @@ def test_the_widgets_sit_in_their_final_order():
     """ComfyUI restores saved widget values by position, so this order is a promise."""
     spec = transcribe.YuE2Transcribe.INPUT_TYPES()
     assert list(spec["required"]) == ["audio", "mode", "lyrics_auto_recognition", "model", "seed"]
-    assert list(spec["optional"]) == ["options", "score_abc", "lyrics", "listen", "language", "second_hearing"]
+    assert list(spec["optional"]) == ["options", "score_abc", "lyrics", "listen", "language", "second_hearing",
+                                     "transcription_model"]
     assert spec["optional"]["language"][1]["default"] == "auto"
     assert spec["optional"]["second_hearing"][1]["default"] is False
     assert transcribe.YuE2Transcribe.RETURN_NAMES == ("score_abc", "lyrics")
@@ -818,3 +819,45 @@ def test_the_layout_after_a_choice_asks_for_the_same_context_so_the_model_is_loa
     asked.clear()
     run(recognition=True, language="en", seed=5)
     assert len(asked) == 1 and asked[0] < chosen
+
+
+def test_transcription_models_keep_edits_separate(node, monkeypatch):
+    from yue2_comfy.sheetsage import refined
+
+    monkeypatch.setattr(refined, "transcribe", lambda *args: master_result())
+    marks = set()
+    for selection in refined.MODELS:
+        result = transcribe.YuE2Transcribe().transcribe(
+            {"data": b"recording"}, "full", False, "auto", 1, transcription_model=selection)
+        marks.add(result["ui"][edits.WORDS_UI][0])
+    assert len(marks) == 3
+    assert run()["ui"][edits.WORDS_UI][0] in marks
+
+
+def test_refined_tracks_bars_without_moving_notes():
+    from yue2_comfy.sheetsage import refined
+
+    song = [{"time": 0.2, "values": {"rhythm": {}, "chord": "A:min7(9)/b3", "melody": []}}]
+    refined.apply_grid(song, {"beats": [0, .3, .6], "bars": [{"start": 0, "beats": 3, "unit": 8}]})
+    assert refined.adapt(song) == 1
+    assert song[1] == {"time": 0.2, "values": {"chord": "A:min7/b3", "melody": []}}
+    assert events.beats(song) == [[0, 1, 3, 8], [.3, 2, 3, 8], [.6, 3, 3, 8]]
+
+
+def test_refined_sixteenth_beat_positions():
+    from yue2_comfy.sheetsage import refined
+
+    song = []
+    refined.apply_grid(song, {"beats": [0, .1, .2], "bars": [{"start": 0, "beats": 3, "unit": 16}]})
+    assert events.beats(song) == [[0, 1, 3, 16], [.1, 2, 3, 16], [.2, 3, 3, 16]]
+
+
+def test_refined_repairs_a_misnumbered_opening_bar():
+    from yue2_comfy.sheetsage import refined
+
+    song = [{"time": i * .25, "values": {"rhythm": {"eighth_position": number}}}
+            for i, number in enumerate([1, 2, 9, 0])]
+    song[0]["values"]["rhythm"]["meter"] = [3, 8]
+    song[-1]["values"]["rhythm"]["meter"] = [4, 4]
+    refined.adapt(song)
+    assert [row[1] for row in events.beats(song)] == [1, 2, 3, 1]

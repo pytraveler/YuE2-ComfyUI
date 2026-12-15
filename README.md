@@ -666,12 +666,12 @@ name.
 **Model list...** at the bottom of `YuE2 Write Song` and `YuE2 Transcribe` opens
 the list itself:
 
-![The Model list window. A line under the title says the list holds the language models YuE2 Write Song and YuE2 Transcribe can use, that a Hugging Face model downloads into models/LLM the first time a run picks it, and that the list is kept in writers.json in ComfyUI's user folder. Eight cards, each marked from the pack, with Edit and Delete on the right: Qwen3.5-4B Q4_K_M on disk, Qwen3.5-9B Q4_K_M download 5.29 GB, Gemma 4 12B Q4_K_M on disk, Qwen3.8-27B Q4_K_M download 15.33 GB, Gemma 4 26B-A4B Q4_K_M download 15.78 GB, Gemma 4 31B Q4_K_M download 17.07 GB, Qwen3.6-27B Q5_K_M on disk, Gemma 4 26B-A4B Q6_K download 21.58 GB. Under each name its card and note, and the repository and file in small monospace. Below the cards, the start of the section of files found in the model folders, with the Open the models folder button](docs/llm_model_list.png)
+![Filter by download status, star a model and use it in the current node.](docs/llm_model_list.png)
 
-- Each entry has **Edit** and **Delete**. Under the entries, greyed, is every
-  model found in the model folders and in Ollama; those are offered too and
-  have nothing to edit. **Open the models folder** opens the folder downloads
-  go to.
+- **Use it** sets `model` on the node that opened the list. A connected input takes precedence.
+- Star entries and local files to put them first after `auto`. Search by name, file or folder and filter by availability.
+- **Search nested folders** extends the scan below the usual two levels for both nodes. **Rescan folders** refreshes their dropdowns. A split GGUF needs every part on disk.
+- **Edit** and **Delete** manage catalog entries. **Open the models folder** opens the download folder.
 - **Add a model** takes a Hugging Face repository and the `.gguf` in it, or the
   full path of a file on this machine. **Check it** says what the model is
   before it is saved. A file on this machine is read: whether it is a model that
@@ -716,7 +716,7 @@ downloads the same quant twice:
 
 | Where | What is read |
 |---|---|
-| ComfyUI model folders | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, two levels deep |
+| ComfyUI model folders | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, two levels deep by default |
 | Hugging Face cache | Every snapshot folder, labelled by repository rather than by commit hash |
 | Ollama | Every model pulled into its store, listed as `ollama: name:tag` |
 
@@ -776,12 +776,19 @@ A recording in; a score YuE2 can sing and its lyrics out. This is how a song is
 covered: the node writes down the tune of a song you already have, and
 `YuE2 Generate Song` sings that tune in whatever style its style line describes.
 
-![YuE2 Transcribe before its first run. Inputs audio, options, score_abc and lyrics; the outputs score_abc and lyrics wired on. Widgets: mode full, lyrics_auto_recognition false, model auto, seed 107215315253946, control after generate fixed, and listen on a minute at a time. Two buttons, Edit lyrics... and Edit score..., over two empty panels: No section tags yet, run once and the tags of the transcription appear here; and No score yet, run once and the transcription can be edited here](docs/node_transcribe.png)
+![YuE2 Transcribe with SheetSage2 Refined + HeadBeats selected.](docs/node_transcribe.png)
 
-*The node as it comes, with `listen` turned to `a minute at a time`. Both panels
-fill in on the first run -- the section tags on one, the transcription on the
-other -- and a **Reset** button appears beside each editor once there is
-something to reset.*
+**transcription_model** selects the music reader. `SheetSage2` is the default.
+`SheetSage2 Refined` uses a fine-tuned decoder. Try `SheetSage2 Refined + HeadBeats`
+for meter changes. It places Refined's notes on an independently tracked beat grid.
+Both modes support `listen`. Extended chords are reduced to supported YuE2 symbols
+(e.g. min7(9) becomes min7). Score edits are tied to the selected reader.
+
+Update the requirements in ComfyUI's Python and restart ComfyUI. Refined uses
+PyTorch and torchaudio 2.8+ and HeadBeats needs Numba. First use downloads about
+2.76 GiB. For manual installation copy the model repository into
+`models/audio_encoders/sheetsage2_refined/`, keeping `config.json` at its root
+and preserving the `heads/` and `sheetsage2/` folders. The inference code is MIT.
 
 **Outputs**
 
@@ -1904,6 +1911,7 @@ and Whisper only once `second_hearing` is on as well:
 | File | Size | Repository | Licence |
 | --- | --- | --- | --- |
 | `audio_encoders/sheetsage2_bf16.safetensors` | 1.29 GB | [Comfy-Org/YuE2](https://huggingface.co/Comfy-Org/YuE2) | CC BY-NC 4.0 |
+| `audio_encoders/sheetsage2_refined/` | 2.76 GiB | [anime-song/SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined/tree/5e9c494941b8c0bb322d9f17f365a6f886d5e562) | CC BY-NC 4.0 |
 | `YuE2/Qwen3-ASR-1.7B/model.safetensors` | 3.80 GB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/Qwen3-ASR-1.7B/tokenizer.json`, `config.json` | 11 MB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/whisper-large-v3-turbo/model.safetensors`, `tokenizer.json`, `generation_config.json` | 1.62 GB | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |

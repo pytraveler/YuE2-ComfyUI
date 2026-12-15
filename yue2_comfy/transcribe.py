@@ -58,6 +58,7 @@ import logging
 from . import edits, languages
 from .constants import CATEGORY, OPTIONS_TYPE, WRITER_AUTO
 from .progress import Band, NodeProgress, announce, interrupted, refuse, translate_interrupt
+from .sheetsage.refined import MODELS as TRANSCRIPTION_MODELS
 from .staged import resolve
 
 log = logging.getLogger(__name__)
@@ -135,8 +136,8 @@ LYRICS_EDIT_TOOLTIP = (
 )
 
 OTHER_TRACK_SCORE = (
-    "The edited score on this node was made for another recording, for the other 'mode', or "
-    "for another 'listen'. It was left out and this recording was transcribed anew; open "
+    "The edited score on this node was made for another recording, 'mode', 'transcription_model' "
+    "or 'listen'. This recording was transcribed anew. Open "
     "'Edit score...' to edit the new score, or press 'Reset score'."
 )
 OTHER_TRACK_LYRICS = (
@@ -351,8 +352,8 @@ class YuE2Transcribe:
         "in another style. Wire 'score_abc' into YuE2 Generate Song and set 'cot' to the same "
         "word as 'mode', and write the words under the section tags on 'lyrics', or turn on "
         "'lyrics_auto_recognition' to have them recognised.\n\n"
-        "The transcription model, SheetSage2, is downloaded on first use (1.29 GB); its weights "
-        "are licensed CC BY-NC 4.0, like YuE2's. Recognising the words downloads Qwen3-ASR-1.7B "
+        "First use downloads SheetSage2 (1.29 GiB) or Refined (2.76 GiB), both under "
+        "CC BY-NC 4.0. Recognising the words downloads Qwen3-ASR-1.7B "
         "(3.8 GB, Apache-2.0) the first time it is turned on, and hearing them a second time Whisper "
         "large-v3 turbo (1.6 GB, MIT)."
     )
@@ -378,6 +379,12 @@ class YuE2Transcribe:
                 "listen": (list(LISTEN_CHOICES), {"default": LISTEN_CHOICES[0], "tooltip": LISTEN_TOOLTIP}),
                 "language": ("STRING", {"default": languages.AUTO, "tooltip": LANGUAGE_TOOLTIP}),
                 "second_hearing": ("BOOLEAN", {"default": False, "tooltip": SECOND_HEARING_TOOLTIP}),
+                "transcription_model": (list(TRANSCRIPTION_MODELS), {
+                    "default": TRANSCRIPTION_MODELS[0],
+                    "tooltip": "SheetSage2 (1.29 GiB) or Refined (2.76 GiB). HeadBeats places the notes "
+                               "on a separate beat grid for changing meters. This selects the music reader, "
+                               "independently of the language model used for lyrics.",
+                }),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
@@ -409,8 +416,10 @@ class YuE2Transcribe:
 
     def transcribe(self, audio, mode, lyrics_auto_recognition, model, seed, options=None,
                    score_abc="", lyrics="", listen=LISTEN_CHOICES[0], language=languages.AUTO, second_hearing=False,
-                   unique_id=None):
+                   unique_id=None, transcription_model=TRANSCRIPTION_MODELS[0]):
         progress = NodeProgress(unique_id, title="YuE2 Transcribe")
+        if transcription_model not in TRANSCRIPTION_MODELS:
+            refuse(unique_id, "Unknown transcription_model.")
         settings = resolve(options)
         if mode not in MODE_CHOICES:
             refuse(unique_id, "'mode' must be one of {}.".format(", ".join(MODE_CHOICES)))
@@ -432,14 +441,20 @@ class YuE2Transcribe:
         if track["count"] > 1:
             findings.append(("notice", BATCH_NOTE.format(count=track["count"])))
         recording = track["mark"]
-        score_mark = edits.track_mark(recording, mode, _listen_mark(listen))
+        method = _listen_mark(listen)
+        if transcription_model != TRANSCRIPTION_MODELS[0]:
+            method = transcription_model + "/" + listen
+        score_mark = edits.track_mark(recording, mode, method)
 
         kept = edits.read(score_abc)
         keep_score = bool(kept.score) and kept.words in (None, score_mark)
         heard = None
         if not keep_score or lyrics_auto_recognition:
             band = Band(progress, 0.0, 0.35 if second_hearing else 0.4) if lyrics_auto_recognition else progress
-            heard = self._heard(track, recording, settings, band, unique_id, listen)
+            heard = self._heard(track, recording, settings, band, unique_id, listen, transcription_model)
+            if heard.get("simplified") and mode == "full" and not keep_score:
+                findings.append(("notice", "Simplified {} chord labels for the YuE2 score format."
+                                 .format(heard["simplified"])))
             if heard.get("cut_short"):
                 from .sheetsage import vocab
 
@@ -474,7 +489,7 @@ class YuE2Transcribe:
             words_out = own
         announce(unique_id, findings)
         ui = {edits.WORDS_UI: [score_mark], edits.TRACK_UI: [recording], edits.LYRICS_UI: [own],
-              edits.MARKS_UI: [{chosen: edits.track_mark(recording, chosen, _listen_mark(listen))
+              edits.MARKS_UI: [{chosen: edits.track_mark(recording, chosen, method)
                                 for chosen in MODE_CHOICES}]}
         if written is not None:
             ui[edits.SCORE_UI] = [written]
@@ -486,7 +501,7 @@ class YuE2Transcribe:
         progress.finish(summary)
         return {"ui": ui, "result": (score, words_out)}
 
-    def _heard(self, track, recording, settings, progress, unique_id, listen) -> dict:
+    def _heard(self, track, recording, settings, progress, unique_id, listen, transcription_model) -> dict:
         """SheetSage2's transcription of the recording, from the cache when it has been heard before."""
         from . import devices, download
         from .sheetsage import runtime
@@ -495,16 +510,20 @@ class YuE2Transcribe:
             settings["device"] = devices.validate(settings["device"])
         except (ValueError, RuntimeError) as error:
             refuse(unique_id, str(error))
-        try:
-            path = download.ensure_sheetsage(settings, progress)
-        except (FileNotFoundError, download.DownloadError) as error:
-            refuse(unique_id, str(error))
         length, carry = _listening(listen)
         try:
+            if transcription_model != TRANSCRIPTION_MODELS[0]:
+                from .sheetsage import refined
+
+                return refined.transcribe(track, recording, settings, devices.resolve(settings["device"]),
+                                          transcription_model, length, progress, interrupted)
+            path = download.ensure_sheetsage(settings, progress)
             return runtime.transcribe(path, devices.resolve(settings["device"]), track["samples"],
                                       track["rate"], key=(recording, runtime.stamp(path)),
                                       length=length, carry=carry,
                                       progress=progress, cancelled=interrupted)
+        except (FileNotFoundError, download.DownloadError) as error:
+            refuse(unique_id, str(error))
         except InterruptedError:
             translate_interrupt()
             raise

@@ -559,11 +559,12 @@ SheetSage2 的十六份乐谱上核对过 —— 而且 `mode` 设成 `full` 时
 `YuE2 Write Song` 和 `YuE2 Transcribe` 底部的 **Model list...** 打开的就是这份
 列表本身：
 
-![Model list 窗口。标题下面一行说明：列表里是 YuE2 Write Song 和 YuE2 Transcribe 能用的语言模型；Hugging Face 上的模型会在第一次被某次运行选中时下载到 models/LLM；列表保存在 ComfyUI 用户文件夹里的 writers.json 中。八张卡片，每张都标着 from the pack，右边是 Edit 和 Delete：Qwen3.5-4B Q4_K_M on disk，Qwen3.5-9B Q4_K_M download 5.29 GB，Gemma 4 12B Q4_K_M on disk，Qwen3.8-27B Q4_K_M download 15.33 GB，Gemma 4 26B-A4B Q4_K_M download 15.78 GB，Gemma 4 31B Q4_K_M download 17.07 GB，Qwen3.6-27B Q5_K_M on disk，Gemma 4 26B-A4B Q6_K download 21.58 GB。每个名字下面是它需要的显卡和备注，再下面用小号等宽字体写着仓库和文件。卡片下方是在模型文件夹里找到的文件那一节的开头，带着 Open the models folder 按钮](docs/llm_model_list.png)
+![按可用状态筛选模型，收藏模型并在当前节点中使用。](docs/llm_model_list.png)
 
-- 每个条目都有 **Edit** 和 **Delete**。条目下面灰着的，是在模型文件夹和 Ollama
-  里找到的每一个模型；它们同样可以选，也没有什么可编辑的。**Open the models folder**
-  打开下载落进去的那个文件夹。
+- **Use it** 将模型设到打开列表的节点的 `model` 字段。输入已连接时，请在源节点修改。
+- 点击星标后，收藏的条目和本地文件排在 `auto` 后面。支持按名称、文件或目录搜索及按可用状态筛选。
+- **Search nested folders** 为两个节点启用两层以下的搜索。**Rescan folders** 刷新下拉列表。分片 GGUF 需要所有分片。
+- **Edit** 和 **Delete** 管理目录条目。**Open the models folder** 打开下载目录。
 - **Add a model** 接受一个 Hugging Face 仓库和其中的 `.gguf`，或者这台机器上某个
   文件的完整路径。**Check it** 会在保存之前说清楚这是个什么模型。这台机器上的文件
   会被读出来：它是不是一个能写东西的模型，它的聊天模板能不能渲染。Hugging Face 上的
@@ -600,7 +601,7 @@ SheetSage2 的十六份乐谱上核对过 —— 而且 `mode` 设成 `full` 时
 
 | 位置 | 读取什么 |
 |---|---|
-| ComfyUI 模型文件夹 | `LLM`、`llm`、`text_encoders`、`clip`、`transformers`、`diffusion_models`、`unet`、`unet_gguf`、`checkpoints`，往下两层 |
+| ComfyUI 模型文件夹 | `LLM`、`llm`、`text_encoders`、`clip`、`transformers`、`diffusion_models`、`unet`、`unet_gguf`、`checkpoints`，默认往下两层 |
 | Hugging Face 缓存 | 每一个 snapshot 文件夹，按仓库标注，而不是按提交哈希 |
 | Ollama | 拉进它存储里的每一个模型，列为 `ollama: name:tag` |
 
@@ -647,11 +648,18 @@ Ollama 把它的模型存成普通的 GGUF，以摘要哈希命名，所以就�
 有的一首歌的旋律记下来，`YuE2 Generate Song` 再用它的风格行描述的随便什么风格来唱
 这段旋律。
 
-![第一次运行之前的 YuE2 Transcribe。输入有 audio、options、score_abc 和 lyrics；输出 score_abc 和 lyrics 都接着线。小部件：mode 为 full，lyrics_auto_recognition 为 false，model 为 auto，seed 为 107215315253946，control after generate 为 fixed，listen 设为 a minute at a time。两个按钮 Edit lyrics... 和 Edit score...，下面是两个空面板：“No section tags yet, run once and the tags of the transcription appear here”，以及 “No score yet, run once and the transcription can be edited here”](docs/node_transcribe.png)
+![YuE2 Transcribe 选中 SheetSage2 Refined + HeadBeats。](docs/node_transcribe.png)
 
-*节点刚放上来的样子，`listen` 调到了 `a minute at a time`。两个面板在第一次运行
-时填上内容 —— 一个是段落标签，一个是扒下来的谱 —— 等有东西可以重置了，每个编辑器
-旁边会出现一个 **Reset** 按钮。*
+**transcription_model** 选择音乐转录模型，默认是 `SheetSage2`。
+`SheetSage2 Refined` 使用微调后的解码器。变拍歌曲可以试试
+`SheetSage2 Refined + HeadBeats`，它把 Refined 的音符放在独立跟踪的节拍网格上。
+两种模式都支持 `listen`。扩展和弦会简化为 YuE2 支持的符号，例如 min7(9) 转为 min7。
+乐谱编辑与所选模型绑定。
+
+请在 ComfyUI 的 Python 环境更新依赖并重启。Refined 需要 PyTorch 和 torchaudio 2.8
+或更高版本，HeadBeats 还需要 Numba。首次使用下载约 2.76 GiB。手动安装时把模型仓库
+复制到 `models/audio_encoders/sheetsage2_refined/`，保留根目录的 `config.json`
+和 `heads/`、`sheetsage2/` 的目录结构。推理代码采用 MIT 许可证。
 
 **输出**
 
@@ -1538,6 +1546,7 @@ INT8 检查点只在量化误差的范围内算是同一个模型，所以只有
 | 文件 | 大小 | 仓库 | 许可证 |
 | --- | --- | --- | --- |
 | `audio_encoders/sheetsage2_bf16.safetensors` | 1.29 GB | [Comfy-Org/YuE2](https://huggingface.co/Comfy-Org/YuE2) | CC BY-NC 4.0 |
+| `audio_encoders/sheetsage2_refined/` | 2.76 GiB | [anime-song/SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined/tree/5e9c494941b8c0bb322d9f17f365a6f886d5e562) | CC BY-NC 4.0 |
 | `YuE2/Qwen3-ASR-1.7B/model.safetensors` | 3.80 GB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/Qwen3-ASR-1.7B/tokenizer.json`、`config.json` | 11 MB | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/whisper-large-v3-turbo/model.safetensors`、`tokenizer.json`、`generation_config.json` | 1.62 GB | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |

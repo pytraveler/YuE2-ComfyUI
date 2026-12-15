@@ -7,6 +7,18 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.20.0 - 2026-12-15
+
+### Added
+
+- **YuE2 Transcribe** now offers SheetSage2 Refined and Refined + HeadBeats.
+  Try HeadBeats for changing time signatures. Existing workflows use SheetSage2.
+  Refined downloads about 2.76 GiB on first use. Update the requirements for
+  HeadBeats (Numba). The weights are CC BY-NC 4.0.
+- **Model list** in Write Song and Transcribe now has **Use it**, favorites,
+  search, availability filters, model folders, optional nested search and
+  **Rescan folders**. A split GGUF needs all its parts on disk.
+
 ## 0.19.2 - 2026-12-12
 
 ### Fixed

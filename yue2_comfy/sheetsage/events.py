@@ -290,7 +290,7 @@ def beats(events: list) -> list:
         meter = rhythm.get("meter", meter)
         eighth = rhythm.get("eighth_position")
         if eighth is not None and meter is not None:
-            position = Fraction(int(eighth) * int(meter[1]), 8)
+            position = Fraction(eighth) * int(meter[1]) / 8
             if position.denominator != 1:
                 raise ValueError("Eighth position {} is off the {}/{} beat grid".format(eighth, meter[0], meter[1]))
             if not 0 <= position < meter[0]:

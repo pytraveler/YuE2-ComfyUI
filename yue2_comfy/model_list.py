@@ -46,6 +46,22 @@ def _disk_rows() -> list:
             for label, target in llm.offered() if isinstance(target, str)]
 
 
+def configure(body):
+    """Refresh all choices after a scan or one local change to writers.json."""
+    if body.get("rescan") is True:
+        llm.catalogue(refresh=True)
+    elif isinstance(body.get("nested"), bool):
+        catalog.preferences(search_nested=body["nested"])
+    elif isinstance(body.get("favorite"), bool) and isinstance(body.get("label"), str):
+        target = next((target for label, target in llm.offered() if label == body["label"]), None)
+        if target is None:
+            raise catalog.CatalogWriteError("The list changed. Rescan the folders and pick the model again.")
+        catalog.preferences(llm.favorite_key(target), body["favorite"])
+    else:
+        raise catalog.CatalogWriteError("Choose a model to star or a folder search setting.")
+    return listing()
+
+
 def listing(local: bool = True) -> dict:
     """Everything the window draws: the entries as written, what each is now, and the files found.
 
@@ -60,6 +76,24 @@ def listing(local: bool = True) -> dict:
     def place(path):
         return path if local else paths.shown(path)
 
+    roots = paths.gguf_roots() if local else []
+
+    def location(path):
+        if not path or not local:
+            return ""
+        folder = os.path.dirname(os.path.abspath(path))
+        for root in roots:
+            try:
+                relative = os.path.relpath(folder, root)
+            except ValueError:
+                continue
+            if relative == ".":
+                return os.path.basename(os.path.normpath(root))
+            if relative != ".." and not relative.startswith(".." + os.sep):
+                return os.path.join(os.path.basename(os.path.normpath(root)), relative)
+        return folder
+
+    stars = catalog.favorites()
     found = llm.catalogue()
     seeded = {name.casefold() for name in catalog.seed_names()}
     rows = []
@@ -74,7 +108,9 @@ def listing(local: bool = True) -> dict:
         else:
             here = llm.listed_file(entry, found)
             row.update(name=entry.name, label=entry.shown(bool(here)), usable=True,
-                       on_disk=bool(here), where=place(here),
+                       on_disk=bool(here), where=place(here), favorite=llm.favorite_key(entry) in stars,
+                       folder=location(here or (entry.file if entry.local else os.path.join(
+                           download.writer_root(), os.path.basename(entry.file)))),
                        from_pack=entry.name.casefold() in seeded, local=entry.local)
             if entry.local:
                 row["file"] = place(entry.file)
@@ -86,7 +122,9 @@ def listing(local: bool = True) -> dict:
         "writable": not problem,
         "problem": problem,
         "entries": rows,
-        "found": [dict(row, path=place(row["path"])) for row in _disk_rows()],
+        "nested": catalog.nested(),
+        "found": [dict(row, path=place(row["path"]), folder=location(row["path"]),
+                       favorite=llm.favorite_key(row["path"]) in stars) for row in _disk_rows()],
         "restorable": catalog.restorable(),
         "folder": place(download.writer_root()),
         "choices": llm.choices(),

@@ -41,6 +41,14 @@ arithmetic of librosa's `filters.mel` (ISC), the rotary positions that of
 rotary-embedding-torch (MIT), and the chunking the settings published with the
 model: eight-second windows overlapping by half.
 
+## SheetSage2-Refined
+
+The inference code in `yue2_comfy/vendor/sheetsage2_refined` is adapted from
+[anime-song/SheetSage2-Refined](https://github.com/anime-song/SheetSage2-Refined)
+0.5.2, copyright (c) 2026 anime-song, MIT. The license is in that directory.
+The [optional weights](https://huggingface.co/anime-song/SheetSage2-Refined)
+are CC BY-NC 4.0, downloaded separately.
+
 ## Vendored YuE2 code
 
 `yue2_comfy/vendor/yue2/` is a verbatim copy of part of

@@ -453,6 +453,31 @@ def _mutable() -> tuple:
     return path, data
 
 
+def nested() -> bool:
+    """Deep discovery is opt-in and shared by both writer widgets."""
+    return _data().get("search_nested") is True
+
+
+def favorites() -> set:
+    saved = _data().get("favorites")
+    return {key for key in saved if isinstance(key, str)} if isinstance(saved, list) else set()
+
+
+def preferences(key=None, favorite=False, search_nested=None):
+    """Update one setting without disturbing entries or other preferences."""
+    path, data = _mutable()
+    if search_nested is not None:
+        data["search_nested"] = search_nested
+    if key:
+        stars = favorites()
+        if favorite:
+            stars.add(key)
+        else:
+            stars.discard(key)
+        data["favorites"] = sorted(stars)
+    _write(path, data, backup=False)
+
+
 def _position(listed: list, name: str) -> int:
     for index, raw in enumerate(listed):
         if _name(raw).casefold() == name.strip().casefold():
@@ -492,6 +517,9 @@ def update(name: str, raw: dict) -> dict:
             "'" + name + "' is no longer in the list; something else changed the file. "
             "Open the list again.")
     _refuse_clash(data[SECTION], entry, skip=index)
+    old = "entry:" + name.strip().casefold()
+    if old in favorites():
+        data["favorites"] = sorted((favorites() - {old}) | {"entry:" + entry["name"].casefold()})
     data[SECTION][index] = entry
     _write(path, data, backup=False)
     return entry
@@ -504,6 +532,8 @@ def remove(name: str) -> bool:
     if index < 0:
         return False
     del data[SECTION][index]
+    if "favorites" in data:
+        data["favorites"] = sorted(favorites() - {"entry:" + name.strip().casefold()})
     _write(path, data, backup=False)
     return True
 

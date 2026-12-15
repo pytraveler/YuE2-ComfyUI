@@ -26,6 +26,7 @@ rather than of what comes out.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import threading
@@ -151,7 +152,7 @@ def _kind(path: str) -> dict:
         stat = os.stat(path)
     except OSError:
         return {}
-    key = (os.path.normcase(path), stat.st_size, int(stat.st_mtime))
+    key = (os.path.normcase(path), stat.st_size, stat.st_mtime_ns)
     cached = _HEADERS.get(key)
     if cached is not None:
         return cached
@@ -191,33 +192,49 @@ def template(path: str) -> str:
     return _kind(path).get("chat", "")
 
 
-def _sweep(root: str, depth: int = 0) -> list:
-    """Every .gguf at most ``paths.GGUF_DEPTH`` levels under one root.
-
-    Bounded rather than a full walk: ``checkpoints`` is in the search now, and
-    on a working install that is a large tree whose every subdirectory would
-    otherwise be listed each time ComfyUI rebuilds its node list. Two levels
-    covers the two layouts that exist -- a flat folder of quants, and a folder
-    per model -- and nothing is gained by going deeper.
-    """
-    found: list = []
-    try:
-        entries = sorted(os.scandir(root), key=lambda entry: entry.name)
-    except OSError:
-        return found
-    with_dirs = []
-    for entry in entries:
+def _sweep(root: str, nested=False) -> list:
+    """Use the original two levels unless the user enabled deep discovery."""
+    found = []
+    visited = set()
+    pending = [(root, 0)]
+    while pending:
+        folder, depth = pending.pop()
+        if nested:
+            real = os.path.normcase(os.path.realpath(folder))
+            if real in visited:
+                continue
+            visited.add(real)
         try:
-            if entry.is_file() and entry.name.lower().endswith(SUFFIX):
-                found.append(entry.path)
-            elif entry.is_dir(follow_symlinks=False):
-                with_dirs.append(entry.path)
+            entries = sorted(os.scandir(folder), key=lambda entry: entry.name)
         except OSError:
             continue
-    if depth + 1 < paths.GGUF_DEPTH:
-        for path in with_dirs:
-            found.extend(_sweep(path, depth + 1))
+        children = []
+        for entry in entries:
+            try:
+                if entry.name.lower().endswith(SUFFIX) and entry.is_file():
+                    found.append(entry.path)
+                elif (nested or depth + 1 < paths.GGUF_DEPTH) and entry.is_dir(follow_symlinks=False):
+                    if not hasattr(os.path, "isjunction") or not os.path.isjunction(entry.path):
+                        children.append((entry.path, depth + 1))
+            except OSError:
+                continue
+        pending.extend(reversed(children))
     return found
+
+
+def complete(path: str) -> bool:
+    """A split GGUF is present only once every part has data."""
+    try:
+        return all(os.path.isfile(part) and os.path.getsize(part) > 0 for part in gguf_meta.split_names(path))
+    except OSError:
+        return False
+
+
+def favorite_key(target):
+    """Keep local paths out of settings, and ignore changing size and availability labels."""
+    if isinstance(target, str):
+        return "file:" + hashlib.sha256(os.fsencode(os.path.normcase(os.path.abspath(target)))).hexdigest()
+    return "entry:" + target.name.casefold()
 
 
 def _where(path: str) -> str:
@@ -272,19 +289,16 @@ def catalogue(refresh: bool = False) -> list:
     4 ms over 26 folders (measured 2026-09-26, headers already cached); the few
     seconds only spare the second node's INPUT_TYPES in the same answer.
     """
-    from . import ollama
+    from . import catalog, ollama
 
+    nested = catalog.nested()
     roots = paths.gguf_roots()
-    key = (tuple(roots), tuple(ollama.roots()))
+    key = (tuple(roots), tuple(ollama.roots()), nested)
     now = time.monotonic()
     if not refresh and _CATALOGUE["roots"] == key and now - _CATALOGUE.get("at", 0.0) < SCAN_SECONDS:
         return list(_CATALOGUE["entries"])
 
-    files: list = []
-    for root in roots:
-        for path in _sweep(root):
-            if path not in files:
-                files.append(path)
+    files = list(dict.fromkeys(path for root in roots for path in _sweep(root, nested)))
 
     counts: dict = {}
     for path in files:
@@ -292,17 +306,21 @@ def catalogue(refresh: bool = False) -> list:
         counts[name] = counts.get(name, 0) + 1
 
     entries: list = []
+    labels = set()
     for path in files:
-        if not runnable(path):
+        if not runnable(path) or not complete(path):
             continue
         name = os.path.basename(path)
         if counts.get(name, 0) > 1:
             name = _where(path) + "/" + name
+        if name in labels:
+            name = favorite_key(path)[5:13] + "/" + name
+        labels.add(name)
         entries.append((_sized(name, path), path))
 
     seen = {os.path.normcase(path) for _label, path in entries}
     for name, path in ollama.entries():
-        if os.path.normcase(path) in seen or not runnable(path):
+        if os.path.normcase(path) in seen or not runnable(path) or not complete(path):
             continue
         entries.append((_sized(OLLAMA_PREFIX + name, path), path))
 
@@ -350,6 +368,9 @@ def offered() -> list:
         if os.path.basename(path).lower() in names or os.path.normcase(os.path.abspath(path)) in local:
             continue
         rows.append((label, path))
+    stars = catalog.favorites()
+    if stars:
+        rows.sort(key=lambda row: row[1] is not None and favorite_key(row[1]) not in stars)
     return rows
 
 
@@ -368,10 +389,10 @@ def listed_file(entry, found=None) -> str:
     from . import download
 
     if entry.local:
-        return entry.file if os.path.isfile(entry.file) else ""
+        return entry.file if complete(entry.file) else ""
     name = os.path.basename(entry.file.replace("\\", "/"))
     here = os.path.join(download.writer_root(), name)
-    if os.path.isfile(here) and runnable(here):
+    if complete(here) and runnable(here):
         return here
     for _label, path in (catalogue() if found is None else found):
         if os.path.basename(path).lower() == name.lower():

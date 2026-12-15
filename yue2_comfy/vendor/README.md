@@ -1,4 +1,15 @@
-# Vendored upstream code -- do not edit
+# Vendored upstream code
+
+## sheetsage2_refined/
+
+Inference modules from https://github.com/anime-song/SheetSage2-Refined
+at edb9e7562be134aac92d1eadf5bfe868453d9386, version 0.5.2 (MIT, see
+sheetsage2_refined/LICENSE). Local changes to transcribe.py add a cancellation
+callback and a configurable window length for the one-minute option.
+bar_tracker.py keeps the Numba kernel in memory because the import name
+of a custom node changes between standalone Python and ComfyUI.
+
+## yue2/
 
 `yue2/` is a verbatim copy of `src/yue2/` from
 https://github.com/multimodal-art-projection/YuE (Apache-2.0), version 0.1.6.

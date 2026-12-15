@@ -94,3 +94,24 @@ def test_every_other_download_choice_fetches_the_comfy_org_file(monkeypatch, tmp
     monkeypatch.setenv(paths.ENV_ROOT, str(tmp_path))
     monkeypatch.setattr(download, "fetch_sheetsage", lambda progress=None: "fetched.safetensors")
     assert download.ensure_sheetsage({"download": choice}) == "fetched.safetensors"
+
+
+def test_refined_downloads_only_the_selected_components(tmp_path, monkeypatch):
+    from yue2_comfy.sheetsage import refined
+
+    monkeypatch.setenv(paths.ENV_ROOT, str(tmp_path))
+    requests = []
+
+    def fetch(repo, wanted, title, progress, revision, sizes):
+        requests.append(set(wanted))
+        assert repo == refined.REPO and revision == refined.REVISION
+        assert set(wanted) == set(sizes)
+        raise download.DownloadError("test")
+
+    monkeypatch.setattr(download, "fetch", fetch)
+    with pytest.raises(FileNotFoundError, match="sheetsage2_refined"):
+        refined.weights(True, {"download": "off"}, None)
+    for hybrid in (False, True):
+        with pytest.raises(download.DownloadError, match="test"):
+            refined.weights(hybrid, {}, None)
+    assert requests == [set(refined.FILES), set(refined.FILES) | {refined.BEAT_HEAD}]

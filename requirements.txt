@@ -1,5 +1,6 @@
 tiktoken>=0.7
 requests>=2.28
+numba>=0.60
 
 # YuE2 Write Song runs faster with llama-cpp-python, which is deliberately not
 # listed above: on Windows it builds from source, and a pack that takes ten

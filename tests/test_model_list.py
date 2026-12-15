@@ -284,3 +284,35 @@ def test_an_unexpected_failure_is_logged_and_its_words_stay_in_the_console(machi
     assert status == 200 and payload["ok"] is False
     assert "disk on fire" not in payload["error"] and "console" in payload["error"]
     assert "disk on fire" in caplog.text
+
+
+def test_stars_survive_status_changes_renaming_and_rescans(machine):
+    folder, _ = machine
+    state = model_list.listing()
+    beta = row(state, "Beta 2B")
+    state = model_list.configure({"label": beta["label"], "favorite": True})
+    assert state["choices"][1] == beta["label"]
+    write_gguf(folder / beta["file"])
+    state = model_list.configure({"rescan": True})
+    assert row(state, "Beta 2B")["favorite"]
+    assert row(state, "Beta 2B")["on_disk"]
+    model_list.save("Beta 2B", dict(beta, name="Renamed"))
+    assert row(model_list.listing(), "Renamed")["favorite"]
+
+
+def test_nested_search_stars_and_partial_files(machine):
+    folder, _ = machine
+    deep = folder / "one" / "two"
+    deep.mkdir(parents=True)
+    write_gguf(deep / "writer.gguf")
+    write_gguf(folder / "split-00001-of-00002.gguf")
+    (folder / "split-00002-of-00002.gguf").touch()
+    assert not model_list.listing()["found"]
+    state = model_list.configure({"nested": True})
+    assert len(state["found"]) == 1
+    writer = state["found"][0]
+    assert writer["folder"].endswith(os.path.join("one", "two"))
+    state = model_list.configure({"label": writer["label"], "favorite": True})
+    assert state["choices"][1] == writer["label"]
+    assert not model_list.configure({"nested": False})["found"]
+    assert model_list.configure({"nested": True})["found"][0]["favorite"]

@@ -665,11 +665,12 @@ Chords. Так партитуру можно унести в DAW, поправи
 **Model list…** внизу `YuE2 Write Song` и `YuE2 Transcribe` открывает сам
 список:
 
-![Окно Model list. Строка под заголовком говорит, что здесь языковые модели, которыми пользуются YuE2 Write Song и YuE2 Transcribe, что модель с Hugging Face качается в models/LLM при первом запуске, который её выбрал, и что список хранится в writers.json в пользовательской папке ComfyUI. Восемь карточек, у каждой метка from the pack и справа кнопки Edit и Delete: Qwen3.5-4B Q4_K_M on disk, Qwen3.5-9B Q4_K_M download 5.29 GB, Gemma 4 12B Q4_K_M on disk, Qwen3.8-27B Q4_K_M download 15.33 GB, Gemma 4 26B-A4B Q4_K_M download 15.78 GB, Gemma 4 31B Q4_K_M download 17.07 GB, Qwen3.6-27B Q5_K_M on disk, Gemma 4 26B-A4B Q6_K download 21.58 GB. Под каждым именем -- карта и заметка, а мелким моноширинным шрифтом репозиторий и файл. Под карточками начинается раздел файлов, найденных в папках моделей, с кнопкой Open the models folder](docs/llm_model_list.png)
+![Фильтр по наличию модели, избранное и выбор модели для текущей ноды.](docs/llm_model_list.png)
 
-- У каждой записи есть **Edit** и **Delete**. Под записями серым -- все модели,
-  найденные в папках моделей и в Ollama; они тоже предлагаются, и править в них
-  нечего. **Open the models folder** открывает папку, куда идут закачки.
+- **Use it** устанавливает `model` в той ноде, из которой открыт каталог. При подключённом входе меняйте модель в источнике.
+- Звёздочка поднимает запись или локальный файл в начало списка после `auto`. Работает поиск по имени, файлу и папке, есть фильтр по наличию.
+- **Search nested folders** включает поиск глубже двух уровней для обеих нод. **Rescan folders** обновляет списки. Для составного GGUF нужны все части.
+- **Edit** и **Delete** управляют записями каталога. **Open the models folder** открывает папку загрузок.
 - **Add a model** принимает репозиторий Hugging Face и `.gguf` в нём или полный
   путь к файлу на этой машине. **Check it** говорит, что это за модель, до
   сохранения. Файл на этой машине читается: модель ли это, которая умеет писать,
@@ -713,7 +714,7 @@ Chords. Так партитуру можно унести в DAW, поправи
 
 | Где | Что читается |
 |---|---|
-| Папки моделей ComfyUI | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, на два уровня вглубь |
+| Папки моделей ComfyUI | `LLM`, `llm`, `text_encoders`, `clip`, `transformers`, `diffusion_models`, `unet`, `unet_gguf`, `checkpoints`, по умолчанию на два уровня вглубь |
 | Кэш Hugging Face | Все снапшоты, подписанные репозиторием, а не хешем коммита |
 | Ollama | Всё, что вытянуто в хранилище, пунктом `ollama: имя:тег` |
 
@@ -774,12 +775,20 @@ Linux не публикует. Значение `off` у `download` в `YuE2 Opt
 `YuE2 Generate Song` поёт эту мелодию в том стиле, который описан в строке
 стиля.
 
-![YuE2 Transcribe до первого прогона. Входы audio, options, score_abc и lyrics; выходы score_abc и lyrics подключены дальше. Виджеты: mode full, lyrics_auto_recognition false, model auto, seed 107215315253946, управление после генерации fixed и listen в положении a minute at a time. Две кнопки, Edit lyrics… и Edit score…, над двумя пустыми панелями: No section tags yet, run once and the tags of the transcription appear here; и No score yet, run once and the transcription can be edited here](docs/node_transcribe.png)
+![YuE2 Transcribe с выбранной моделью SheetSage2 Refined + HeadBeats.](docs/node_transcribe.png)
 
-*Нода как есть, с `listen` в положении `a minute at a time`. Обе панели
-заполнятся на первом прогоне -- на одной теги разделов, на другой сама
-транскрипция, -- а рядом с каждым редактором появится кнопка **Reset**, как
-только будет что сбрасывать.*
+**transcription_model** выбирает модель для разбора музыки. По умолчанию используется
+`SheetSage2`. У `SheetSage2 Refined` дообучен декодер. Для композиций со сменами размера
+попробуйте `SheetSage2 Refined + HeadBeats`. Этот режим размещает ноты Refined
+на независимо рассчитанной сетке тактов. В обоих режимах работает `listen`.
+Сложные аккорды упрощаются до обозначений YuE2, например min7(9) до min7.
+Правки партитуры привязаны к выбранной модели.
+
+Обновите зависимости в Python вашей ComfyUI и перезапустите её. Для Refined нужны
+PyTorch и torchaudio версии 2.8 или новее, для HeadBeats также Numba. При первом запуске
+скачается около 2,76 ГиБ. Для ручной установки скопируйте репозиторий весов в
+`models/audio_encoders/sheetsage2_refined/`. Оставьте `config.json` в корне этой
+папки и сохраните структуру `heads/` и `sheetsage2/`. Код модели под лицензией MIT.
 
 **Выходы**
 
@@ -1895,6 +1904,7 @@ CC BY-NC 4.0. Декодирование идёт в FP32 с выключенн�
 | Файл | Размер | Репозиторий | Лицензия |
 | --- | --- | --- | --- |
 | `audio_encoders/sheetsage2_bf16.safetensors` | 1.29 ГБ | [Comfy-Org/YuE2](https://huggingface.co/Comfy-Org/YuE2) | CC BY-NC 4.0 |
+| `audio_encoders/sheetsage2_refined/` | 2.76 GiB | [anime-song/SheetSage2-Refined](https://huggingface.co/anime-song/SheetSage2-Refined/tree/5e9c494941b8c0bb322d9f17f365a6f886d5e562) | CC BY-NC 4.0 |
 | `YuE2/Qwen3-ASR-1.7B/model.safetensors` | 3.80 ГБ | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/Qwen3-ASR-1.7B/tokenizer.json`, `config.json` | 11 МБ | [Qwen/Qwen3-ASR-1.7B-hf](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) | Apache-2.0 |
 | `YuE2/whisper-large-v3-turbo/model.safetensors`, `tokenizer.json`, `generation_config.json` | 1.62 ГБ | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |

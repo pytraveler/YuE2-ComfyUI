@@ -39,7 +39,7 @@ def test_the_menu_offers_the_headline_nodes_and_hides_the_rest_one_level_down():
     advanced = {name for name, cls in node_classes()
                 if cls.CATEGORY == constants.ADVANCED_CATEGORY}
     assert plain == {"YuE2GenerateSong", "YuE2WriteSong", "YuE2Options", "YuE2Transcribe", "YuE2LoadMidi",
-                     "YuE2VocalsOnly", "YuE2LoRA", "YuE2EditTrack"}
+                     "YuE2VocalsOnly", "YuE2LoRA", "YuE2EditTrack", "YuE2ImportAudio"}
     assert advanced == set(nodes.STAGED_CLASSES) | {"YuE2GenerationInfo"}
 
 

@@ -96,7 +96,8 @@ or moved, and the song carried on past its end or given an instrumental break:
     [YuE2 Generate Song] -> [YuE2 Edit Track] -> [Save Audio]
                               Edit track...  (the song as a track)
 
-See [YuE2 Edit Track](#yue2-edit-track).
+For an existing recording, connect [YuE2 Import Audio](#yue2-import-audio)
+to [YuE2 Edit Track](#yue2-edit-track).
 
 If this pack is useful to you, a star on GitHub helps other people find it. Bug
 reports are just as welcome, and so are songs that came out wrong: they go in
@@ -110,6 +111,7 @@ reports are just as welcome, and so are songs that came out wrong: they go in
 - [Nodes](#nodes) - [YuE2 Generate Song](#yue2-generate-song) -
   [YuE2 Write Song](#yue2-write-song) - [YuE2 Transcribe](#yue2-transcribe) -
   [YuE2 Load MIDI](#yue2-load-midi) - [YuE2 Vocals Only](#yue2-vocals-only) -
+  [YuE2 Import Audio](#yue2-import-audio) -
   [YuE2 Edit Track](#yue2-edit-track) - [YuE2 LoRA](#yue2-lora) -
   [YuE2 Options](#yue2-options) - [Generation Info](#yue2-generation-info) - [Staged nodes](#staged-nodes)
 - [Song length](#song-length)
@@ -151,7 +153,7 @@ live until the server restarts.
 
 ## Example workflows
 
-Twelve workflows ship with the pack and appear in ComfyUI's template browser
+Thirteen workflows ship with the pack and appear in ComfyUI's template browser
 (*Workflow -> Browse Templates*) under this node pack's name once it is
 installed. Each is a card of its own and each runs on its own: nothing is
 bypassed on open, and there is no second branch to mute before pressing Run.
@@ -170,8 +172,9 @@ bypassed on open, and there is no second branch to mute before pressing Run.
 | 10 | **A song with LoRA** -- the same song node with adapters in front of it | the YuE2 weights and a LoRA of your own |
 | 11 | **Edit a song** -- a song, then part of it sung again, cut, moved or carried on | the YuE2 weights and the 0.85 GB voice separator; for new words the 1.84 GB aligner and Qwen3-ASR (3.8 GB) |
 | 12 | **An instrumental** -- music with no voice, written and played by an instrumental adapter | the YuE2 weights and Mothersuperior's 279 MB instrumental LoRA in `models/loras` |
+| 13 | **Import and edit a recording** -- load a song, transcribe it with Refined + HeadBeats and change words with Smart Replace | [YuE2-3B and the import models](#yue2-import-audio), Refined, the separator, Qwen3-ASR, a GGUF writer and the word aligner |
 
-Templates 1 to 3 and 7 to 12 use the `YuE2` menu. Templates 4 to 6 open a run
+Templates 1 to 3 and 7 to 13 use the `YuE2` menu. Templates 4 to 6 open a run
 up into its stages, which is what `YuE2/Advanced` is for.
 
 Every one carries a **Read me first** note: what it does, what it downloads,
@@ -1180,6 +1183,36 @@ downloaded on first use, 0.85 GB under MIT; see
 
 Template 9, *An a cappella song*, is the switch set up with such a style.
 
+### YuE2 Import Audio
+
+    Load Audio -> YuE2 Import Audio -> YuE2 Edit Track -> Save Audio
+
+![YuE2 Import Audio with the audio input and output connected, optional options and score_abc inputs, and fields for style and lyrics.](docs/node_import_audio.png)
+
+Import one mono or stereo recording (1-360 seconds). Select a **28-layer
+YuE2-3B** checkpoint in YuE2 Options. The v9 NAR adapter is incompatible
+with 38-layer FTW checkpoints. The decoder selected in Options is used for
+edits. Import reads the YuE2 encoder and vocabulary without loading the
+language model.
+
+- For a Retake in seconds, just connect the audio. Describe the original
+  sound in `style` and supply `lyrics` if known.
+- For bar and note edits, send the same recording to **YuE2 Transcribe**
+  (try Refined + HeadBeats) and connect its `score_abc` before importing.
+  Its `lyrics` output can also supply the words. Edit Track uses Mel-Band
+  RoFormer to place the bars. A transcription is an estimate.
+- The output is the recording in 48 kHz stereo with less than 40 ms of
+  silence added at the end if needed. The song file includes the full audio
+  even when optional sound caching is off. Identical imports reuse the saved
+  song. Different settings for the same audio cannot overwrite it.
+- First use fetches about 2.8 GB (CC BY-NC 4.0). With `download=off`, put
+  [MERT](https://huggingface.co/m-a-p/MERT-v2-FullSong)'s `model.safetensors`
+  in `models/audio_encoders/MERT-v2-FullSong/`. From
+  [Mothersuperior](https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4)
+  put `tokenizer_head_joint_v9.safetensors` in `models/YuE2/YuE2-RealAudio/`
+  and `nar_lora_joint_v9_comfyui.safetensors` in `models/loras/YuE2/`.
+  The song already includes this adapter at AR 0, NAR 1. Do not add it twice.
+
 ### YuE2 Edit Track
 
 Part of a finished song changed, and the rest of it kept. A stretch is sung
@@ -1191,7 +1224,7 @@ sample. Upstream YuE2 has no local editing, and neither ComfyUI core nor any
 other YuE2 pack has it either.
 
     [YuE2 Edit Track]
-      audio    (optional: a song this pack sang)
+      audio    (optional: a generated or imported song)
       takes    (1 to 4)
       options  (optional)
       -> audio
@@ -1210,7 +1243,7 @@ untick it, and the node goes on with the song it was editing, or one opened with
 
 **Inputs**
 
-- `audio` -- a song this install has sung: the output of `YuE2 Generate Song`,
+- `audio` -- the output of `YuE2 Import Audio`, `YuE2 Generate Song`,
   `YuE2 Render Plan` or `YuE2 Decode Latents`, or a FLAC or WAV of one loaded
   with `Load Audio`. Optional: with nothing joined, the node opens the song
   chosen with `Saved songs...`. The square beside this input on the node
@@ -1237,8 +1270,8 @@ and its latents, see [Saved songs](#saved-songs) -- and the node finds the song
 by its sound. A FLAC or WAV from `Save Audio` is found again after a restart;
 an MP3 or any other lossy file changes nearly every sample, and the node says
 that this is why it cannot find the song. A song made with `vocals_only` is
-refused: edit the whole song and take the voice afterwards. A recording the
-pack never sang cannot be edited yet.
+refused: edit the whole song and take the voice afterwards. Use `YuE2 Import Audio`
+for a recording from another source.
 
 #### The track window
 
@@ -1319,11 +1352,14 @@ same rule the node uses.*
   which moves without singing anything.
 - **New words.** A click on a line in the words panel opens it for typing, and
   Shift takes a second line of the same section; `Sing these words` writes the
-  edit. The stretch opens on the last word of the line before, which the model
-  sings again and runs on from into the new line. Where the lines fall comes
-  from Qwen3-ForcedAligner, and the take heard singing the most of the new
-  words is kept. A pop line came back whole in both takes, a rap line with 8
-  and 9 words of 10.
+  edit. **Smart Replace** is on by default for a new single-line edit. Write
+  the full line. The editor uses Qwen3-ForcedAligner to locate the changed
+  words and sings that part again with a small margin. This can help keep
+  the singer in the same register. The editor scores takes on the replacement
+  words. A manual selection always takes priority. Turn the checkbox off to
+  sing the whole line starting with the previous line's last word. Saved
+  edits without the flag, insertions, deletions, whole lines and uncertain
+  timings use that same full-line mode.
 - **Notes...** opens the [score editor](#the-score-editor) on the song, with
   its words drawn under the notes. The
   bars whose notes changed are sung again, and changes far apart become edits
@@ -1505,7 +1541,7 @@ and typed. Switching a row off leaves it in the workflow without singing it.
 
 **Where the files come from.** Every `loras` folder ComfyUI knows about,
 `extra_model_paths.yaml` included, and `models/loras` beside the checkout. The
-pack never downloads adapters: these are the folders ComfyUI's own LoRA loader
+LoRA node reads the same folders ComfyUI's own LoRA loader
 lists, so a file that shows there shows here. The list reads each file's header
 once and keeps what it found, so a folder of image LoRAs costs a tenth of a
 second the first time and nothing after that. A row names its file by the path
@@ -1853,8 +1889,8 @@ lyrics, capitalisation included, for the reasons above.
 
 The node fetches them on first use, so on a fresh install there is nothing to
 do but run it. Files that are already on the machine are used as they lie, and
-nothing is downloaded twice. LoRA adapters are the exception: the pack never
-fetches one, and reads them from the folders listed under
+nothing is downloaded twice. Only Import Audio fetches a LoRA (the v9 NAR adapter).
+Place your other adapters in the folders listed under
 [YuE2 LoRA](#yue2-lora).
 
 | `download` | What it fetches | Where it puts it |

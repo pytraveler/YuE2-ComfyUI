@@ -310,6 +310,7 @@ class Edit:
     loras: tuple | None = None
     lora_files: tuple = ()
     db: float | None = None
+    smart: bool = False
 
     def seeds(self) -> tuple:
         """The seed of every take this edit asks for, counted on from its own."""
@@ -650,6 +651,9 @@ def _edit(item, index: int, takes: int) -> Edit:
         raise ValueError("{} asks for '{}', which is not something an edit does. Choose from {}."
                          .format(where, op, ", ".join(OPS)))
     bars, seconds = _range(item, index, op)
+    smart = item.get("smart", False)
+    if not isinstance(smart, bool) or (smart and op != "words"):
+        raise ValueError("{} needs a boolean 'smart' for a change of words only.".format(where))
     loras = None
     if item.get("loras") is not None:
         if op != "restyle":
@@ -702,6 +706,7 @@ def _edit(item, index: int, takes: int) -> Edit:
                 vary=_measure(item, "vary", where, "the variety", VARY),
                 guide=_measure(item, "guide", where, "the guide", GUIDE),
                 lines=lines, text=words, score=score, to=to, length=length, at=at,
+                smart=smart and bars is None and seconds is None,
                 style=style, melody=melody, octave=octave, also=also, loras=loras)
 
 
@@ -775,6 +780,8 @@ def written(edits) -> str:
         if edit.op == "words":
             item["lines"] = [edit.lines[0], edit.lines[1]]
             item["text"] = edit.text
+            if edit.smart:
+                item["smart"] = True
         if edit.op == "notes":
             item["score"] = edit.score
         if edit.op == "extend":
@@ -1546,6 +1553,8 @@ def _spelled(edit: Edit, seed) -> dict:
     if edit.op == "words":
         item["lines"] = list(edit.lines)
         item["text"] = edit.text
+        if edit.smart:
+            item["smart"] = True
     if edit.op == "notes":
         item["score"] = edit.score
     if edit.op == "extend":

@@ -240,6 +240,9 @@ function editOf(item, index, takes) {
             + "Choose from " + OPS.join(", ") + ".");
     }
     const span = rangeOf(item, where, op);
+    if (("smart" in item && typeof item.smart !== "boolean") || (item.smart && op !== "words")) {
+        throw new Error(where + " needs a boolean 'smart' for a change of words only.");
+    }
     if (op !== "restyle" && given(item, "loras") !== null) {
         throw new Error(where + " selects LoRAs, which only a restyle can do.");
     }
@@ -366,6 +369,7 @@ function editOf(item, index, takes) {
                    vary: measure(item, "vary", where, "the variety", VARY),
                    guide: measure(item, "guide", where, "the guide", GUIDE), fade: null,
                    lines, text: said, score, to, length, at };
+    if (item.smart && !span.bars && !span.seconds) edit.smart = true;
     return op === "restyle" ? { ...edit, ...restyling(item, where, span.bars) } : edit;
 }
 
@@ -414,6 +418,7 @@ function editItems(edits) {
         if (edit.op === "words") {
             item.lines = [edit.lines[0], edit.lines[1]];
             item.text = edit.text;
+            if (edit.smart) item.smart = true;
         }
         if (edit.op === "notes") item.score = edit.score;
         if (edit.op === "extend") item.text = edit.text;
@@ -618,6 +623,7 @@ export function describeEdit(edit, index, count = 0) {
     const kept = !ONE_TAKE.includes(edit.op) && edit.take !== null && edit.take !== undefined
         ? ", take " + (edit.take + 1) + " of " + edit.takes : "";
     const extra = [];
+    if (edit.smart) extra.push("Smart Replace");
     if (typeof edit.vary === "number") extra.push("variety " + edit.vary.toFixed(2));
     if (typeof edit.guide === "number") extra.push("guide " + edit.guide.toFixed(1));
     if (typeof edit.fade === "number") extra.push("fade " + edit.fade.toFixed(1) + " s");
@@ -640,6 +646,7 @@ export function wordsFor(lines, said, takes, seed, selection = null, knobs = {})
                    takes: Math.max(1, Math.min(MAX_TAKES, takes)), take: null,
                    vary: null, guide: null, fade: null,
                    lines: [lines[0], lines[1]], text: String(said), score: null, to: null };
+    if (!selection && knobs.smart && lines[1] === lines[0] + 1) edit.smart = true;
     if (selection && selection.first !== null && selection.first !== undefined) {
         edit.bars = [selection.first, selection.stop];
     } else if (selection) {

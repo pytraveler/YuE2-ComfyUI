@@ -167,6 +167,10 @@ const WORDS_HEARD =
     "Where that line is sung is found by hearing the song once, and the model runs into it from "
     + "the last word of the line before, as a singer would.";
 
+const WORDS_SMART =
+    "Smart Replace uses the timing of the changed words. If it cannot isolate them, "
+    + "the whole line is sung again.";
+
 const WORDS_PICKED =
     "The stretch selected on the track is what is sung again, and these are the words it sings.";
 
@@ -1484,6 +1488,7 @@ class TrackWindow {
             && JSON.stringify(here.bars) === JSON.stringify(there.bars)
             && JSON.stringify(here.seconds) === JSON.stringify(there.seconds)
             && JSON.stringify(here.lines) === JSON.stringify(there.lines)
+            && Boolean(here.smart) === Boolean(there.smart)
             && here.text === there.text && here.to === there.to;
     }
 
@@ -1604,6 +1609,7 @@ class TrackWindow {
         this.audioButton.title = audioWhy || "Adjust the volume of the selected audio.";
         if (this.audioButton.disabled) this.showAudioTools(false);
         this.snapLabel.hidden = !this.hasScore();
+        if (this.editing) this.updateWordRange?.();
         this.notesButton.disabled = busy || !drawn || !this.payload?.score;
         this.notesButton.title = drawn && !this.payload?.score ? NO_NOTES_HERE : NOTES_WHY;
         this.goOnButton.disabled = busy || !drawn || !this.payload?.goes_on;
@@ -1708,7 +1714,7 @@ class TrackWindow {
             return { head: head, facts: facts.filter(Boolean), label: NEXT_GO_ON, why: RUN_WHY };
         }
         if (edit.op === "words") {
-            const said = [this.spanFact(edit) || WORDS_HEARD];
+            const said = [this.spanFact(edit) || (edit.smart ? WORDS_SMART : WORDS_HEARD)];
             const written = String(edit.text || "").split(/\r?\n/).filter((line) => line.trim());
             if (written.length) said.push("Sings: " + written.join(" / "));
             said.push(this.takeFact(edit));
@@ -2294,7 +2300,12 @@ class TrackWindow {
         this.wordArea = area;
         const row = element("div", "yue2-t-wordrow");
         const go = element("button", "yue2-t-go", NEXT_WORDS);
-        go.title = this.selection ? WORDS_PICKED : WORDS_HEARD;
+        const tick = element("label", "yue2-t-wordrow yue2-t-tickrow");
+        const smart = element("input");
+        smart.type = "checkbox";
+        smart.checked = this.editing.smart !== false;
+        tick.append(smart, document.createTextNode("Smart Replace"));
+        box.appendChild(tick);
         go.disabled = this.working;
         go.addEventListener("click", () => this.singWords());
         row.appendChild(go);
@@ -2302,8 +2313,21 @@ class TrackWindow {
         stop.addEventListener("click", () => this.stopEditing());
         row.appendChild(stop);
         box.appendChild(row);
-        const why = element("div", "yue2-t-wordwhy",
-                            this.selection ? WORDS_PICKED : WORDS_HEARD);
+        const why = element("div", "yue2-t-wordwhy");
+        const hint = element("div");
+        why.appendChild(hint);
+        this.updateWordRange = () => {
+            const eligible = !this.selection && this.editing.stop === this.editing.first + 1;
+            tick.style.display = eligible ? "" : "none";
+            go.title = this.selection ? WORDS_PICKED
+                : eligible && smart.checked ? WORDS_SMART : WORDS_HEARD;
+            hint.textContent = go.title;
+        };
+        smart.addEventListener("change", () => {
+            this.editing.smart = smart.checked;
+            this.updateWordRange();
+        });
+        this.updateWordRange();
         why.appendChild(element("div", "yue2-t-wordknobs", WORDS_KNOBS));
         box.appendChild(why);
         return box;
@@ -2871,7 +2895,7 @@ class TrackWindow {
         }
         const made = list.wordsFor([this.editing.first, this.editing.stop], said,
             nodeTakes(this.node), this.knobs.seed, this.selection,
-            { vary: this.knobs.vary, guide: this.knobs.guide });
+            { vary: this.knobs.vary, guide: this.knobs.guide, smart: this.editing.smart !== false });
         writeList(this.node, [...edits, made]);
         paintSummary(this.node);
         this.editing = null;

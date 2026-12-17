@@ -53,6 +53,8 @@ wherever the edit list runs, with no model and no torch.
 
 from __future__ import annotations
 
+import math
+
 from .. import phrasing, underlay
 from ..asr.align import normal, words_of
 from . import ops
@@ -220,6 +222,59 @@ def region(lyrics: str, times, first: int, stop: int):
     if closing is None:
         return start, None
     return start, max(start, closing - EARLY)
+
+
+def replacement(lyrics: str, times, first: int, stop: int, text: str):
+    """Seconds and words to check for a partial rewrite, or None to sing the whole line.
+
+    Keep the common prefix and suffix in the recording. Only a substitution
+    has both old words to time and new words to listen for. The model gets
+    200 ms to run in and up to 480 ms for the release, stopping a clock step
+    before the next word. A long pause or an outro stays outside the edit.
+    """
+    if stop != first + 1 or len(text.strip().splitlines()) != 1:
+        return None
+    rows = sung_lines(lyrics)
+    offset = 0
+    for number, old in rows:
+        if number == first:
+            break
+        offset += len(old)
+    else:
+        return None
+    new = words_of(text)
+    before, after = [normal(w) for w in old], [normal(w) for w in new]
+    left = 0
+    while left < min(len(old), len(new)) and before[left] == after[left]:
+        left += 1
+    end, other = len(old), len(new)
+    while min(end, other) > left and before[end - 1] == after[other - 1]:
+        end -= 1
+        other -= 1
+    if left == end or left == other or (left == 0 and end == len(old)):
+        return None
+    if len(times) != sum(len(words) for _, words in rows):
+        return None
+    start, limit = offset + left, offset + end
+    changed = times[start:limit]
+    previous = None
+    for word, (heard_word, on, off) in zip(before[left:end], changed):
+        if (normal(heard_word) != word or not math.isfinite(on) or not math.isfinite(off)
+                or not 0 <= on < off or (previous is not None and on < previous)):
+            return None
+        previous = off
+    opening = max(0.0, changed[0][1] - 0.20)
+    closing = changed[-1][2] + 0.48
+    if start and times[start - 1][2] > changed[0][1]:
+        return None
+    if limit < len(times):
+        following = times[limit][1]
+        if not math.isfinite(following) or following < changed[-1][2]:
+            return None
+        closing = min(closing, following - EARLY)
+    if closing - opening < 0.40:
+        return None
+    return opening, closing, " ".join(new[left:other])
 
 
 def carried(spans, first: int, stop: int, lyrics: str, count: int) -> list:

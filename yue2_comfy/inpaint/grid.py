@@ -361,12 +361,16 @@ def retake_frames(sheet, grid: Grid, marks, first: int, stop: int, frames: int):
 
     Each end opens where ``opening`` puts it; a retake reaching the song's end
     takes the rest of it, and one from the start begins at frame 0. Bars the
-    song never reached raise a ValueError.
+    song never reached raise a ValueError. If both seams snap to the same
+    vocal pickup, the selected bar lines themselves bound the take.
     """
     bars_of(sheet, first, stop)
     beat, margin = _beat_and_margin(sheet, grid)
     start = 0 if first <= 0 else grid.moment(first, opening(marks[first], beat, margin))
     end = frames if stop >= len(grid.starts) - 1 else grid.moment(stop, opening(marks[stop], beat, margin))
+    if end <= start:
+        start = 0 if first <= 0 else grid.moment(first)
+        end = frames if stop >= len(grid.starts) - 1 else grid.moment(stop)
     return _stretch(first, stop, start, end, frames)
 
 

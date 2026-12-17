@@ -361,6 +361,7 @@ def test_the_runtime_reuses_a_transcription_for_the_same_recording(monkeypatch):
         transcribe=lambda net, waveform, rate, cancelled=None, progress=None, length=None, carry=True:
         heard.append((rate, length, carry)) or {"events": [], "seconds": 1.0})
     monkeypatch.setitem(sys.modules, "yue2_comfy.sheetsage.model", fake_model)
+    monkeypatch.setattr(sys.modules["yue2_comfy.sheetsage"], "model", fake_model, raising=False)
     monkeypatch.setattr(runtime, "acquire", lambda path, device, progress=None: "net")
     monkeypatch.setattr(runtime, "_RESULTS", runtime.collections.OrderedDict())
     first = runtime.transcribe("w", "d", "samples", 44100, key=("a", 1))

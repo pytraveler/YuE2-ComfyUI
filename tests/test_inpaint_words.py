@@ -462,3 +462,68 @@ def test_times_say_how_many_of_their_stamps_came_back_out_of_order():
     assert list(times) == [("a", 0.0, 0.4), ("b", 0.5, 0.9)] and times.lost == ()
     times.lost = (2, 1)
     assert times[1:] == [("b", 0.5, 0.9)]
+
+
+def test_smart_replace_keeps_the_lead_in_and_scores_only_the_replacement(monkeypatch):
+    from yue2_comfy.edit_track import YuE2EditTrack
+
+    song = "[Verse]\nDo not look back\nI will not turn around again\nNow you know"
+    times = made_times(song)
+    times[7:11] = [("turn", 57.48, 57.96), ("around", 57.96, 58.44),
+                   ("again", 58.44, 59.0), ("Now", 59.56, 59.88)]
+    start, stop, asked = lines.replacement(song, times, 2, 3, "I will not turn BACK!")
+    assert (start, stop) == pytest.approx((57.76, 59.48))
+    assert asked == "BACK"
+
+    node = YuE2EditTrack()
+    monkeypatch.setattr(node, "_times_of", lambda *args: times)
+    state = track.State(song, "", None, None, 2000)
+    item = {"op": "words", "lines": [2, 3], "text": "I will not turn BACK!"}
+    old, smart = track.read(json.dumps([item, dict(item, smart=True)]))
+    args = (None, 48000, {}, 0, "source", "", None)
+    assert node._span(state, smart, *args) == ((1444, 1487), "BACK")
+    assert node._span(state, old, *args) == ((36, 1487), "")
+    times[8] = ("around", 57.96, 57.96)
+    assert node._span(state, smart, *args) == node._span(state, old, *args)
+
+
+@pytest.mark.parametrize("text, start, stop, asked", [
+    ("A night is cold", 1.8, 2.42, "A"),
+    ("The day is cold.", 2.3, 2.92, "day"),
+    ("The day was cold.", 2.3, 3.42, "day was"),
+    ("the night is gold", 3.3, 3.92, "gold"),
+])
+def test_smart_replace_times_the_part_between_unchanged_words(text, start, stop, asked):
+    a, b, words = lines.replacement(SONG, made_times(SONG), 2, 3, text)
+    assert (a, b) == pytest.approx((start, stop))
+    assert words == asked
+
+
+@pytest.mark.parametrize("text", ["the night is cold!", "the night is", "the dark night is cold",
+                                  "a winter morning", "the night\nis gold"])
+def test_smart_replace_falls_back_when_there_is_no_single_line_substitution(text):
+    assert lines.replacement(SONG, made_times(SONG), 2, 3, text) is None
+    assert lines.replacement(SONG, made_times(SONG), 1, 3, text) is None
+
+
+@pytest.mark.parametrize("bad", [("night", 2.5, 2.5), ("night", 2.5, 3.5), ("day", 2.5, 2.9),
+                                 ("night", float("nan"), 2.9), ("night", 2.1, 2.3)])
+def test_smart_replace_does_not_guess_at_bad_times(bad):
+    times = made_times(SONG)
+    times[5] = bad
+    assert lines.replacement(SONG, times, 2, 3, "the day is cold") is None
+
+
+def test_smart_replace_is_saved_per_edit_and_never_reuses_a_whole_line_take():
+    item = {"op": "words", "lines": [2, 3], "text": "the night is gold"}
+    old, smart = track.read(json.dumps([item, dict(item, smart=True)]))
+    assert not old.smart and smart.smart
+    assert "smart" not in json.loads(track.written((old,)))[0]
+    assert track.read(track.written((smart,))) == (smart,)
+    assert track.name("song", [], old) != track.name("song", [], smart)
+    assert track.sound_name("song", [(old, 0)]) != track.sound_name("song", [(smart, 0)])
+    for field in ("bars", "seconds"):
+        explicit = track.read(json.dumps([dict(item, smart=True, **{field: [1, 3]})]))[0]
+        assert not explicit.smart and not track.needs_times(explicit)
+    with pytest.raises(ValueError, match="smart"):
+        track.read(json.dumps([dict(item, smart="false")]))

@@ -27,6 +27,7 @@ from .constants import (
 )
 from .progress import (Band, NodeProgress, announce, interrupted, refuse,
                        translate_interrupt)
+from .import_audio import YuE2ImportAudio
 from .load_midi import MIDI_CLASSES, MIDI_NAMES
 from .edit_track import EDIT_CLASSES, EDIT_NAMES
 from .lora.node import LORA_CLASSES, LORA_NAMES
@@ -623,6 +624,7 @@ class YuE2WriteSong:
 
 
 NODE_CLASS_MAPPINGS = {
+    "YuE2ImportAudio": YuE2ImportAudio,
     "YuE2GenerateSong": YuE2GenerateSong,
     "YuE2WriteSong": YuE2WriteSong,
     "YuE2Options": YuE2Options,
@@ -636,6 +638,7 @@ NODE_CLASS_MAPPINGS.update(LORA_CLASSES)
 NODE_CLASS_MAPPINGS.update(EDIT_CLASSES)
 
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "YuE2ImportAudio": "YuE2 Import Audio",
     "YuE2GenerateSong": "YuE2 Generate Song",
     "YuE2WriteSong": "YuE2 Write Song",
     "YuE2Options": "YuE2 Options",

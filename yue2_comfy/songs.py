@@ -572,15 +572,18 @@ class Store:
         self._held = 0
         self._lock = threading.Lock()
 
-    def put(self, name: str, song: Song) -> None:
+    def put(self, name: str, song: Song, *, only_new=False) -> None:
         """Keep *song* under *name*, in memory and, when it can be written, on disk.
 
         A disk that refuses is logged and not raised: the song is still in
-        memory, so it can be edited until ComfyUI restarts.
+        memory, so it can be edited until ComfyUI restarts. Imports use
+        only_new to protect both existing songs and their aliases under the lock.
         """
         _named(name)
         song.check()
         with self._lock:
+            if only_new and (self._got(name) is not None or self._target(name)):
+                raise ValueError("This recording is already in Saved songs. Its existing song was kept.")
             self._hold(name, song)
             if self.folder is None:
                 return
@@ -1186,7 +1189,7 @@ def listing(limit: int = 0) -> list:
     return store().listing(limit)
 
 
-def remember(waveform, sample_rate, song: Song, *, mixed: bool = False) -> str:
+def remember(waveform, sample_rate, song: Song, *, mixed: bool = False, only_new=False) -> str:
     """Keep *song* under the key of *waveform*, and return the key.
 
     The sound goes beside it when the store is asked to keep sounds. A mixed
@@ -1199,7 +1202,7 @@ def remember(waveform, sample_rate, song: Song, *, mixed: bool = False) -> str:
         if name == song.parent:
             return name
         song = dataclasses.replace(song, mix_pcm=_floats(waveform))
-    store().put(name, song)
+    store().put(name, song, only_new=only_new)
     log.info("[yue2_comfy.songs] remembered for editing as %s: %d frames, %.1f MB, in %.2f s",
              name[:12], song.frames, song.size() / 1e6, time.perf_counter() - began)
     if not mixed and store().wants_sound():

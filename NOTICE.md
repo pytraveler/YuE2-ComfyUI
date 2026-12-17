@@ -200,6 +200,14 @@ redistribute. A conversion of the same weights already on the machine, such as
 kijai's `MelBandRoformer_fp16.safetensors`, is used in its place; that file is
 the user's own and carries whatever terms it came with.
 
+## Import Audio
+
+The [MERT-v2-FullSong](https://huggingface.co/m-a-p/MERT-v2-FullSong) weights
+by m-a-p and the [v9 tokenizer head and NAR adapter](https://huggingface.co/Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4)
+by Mothersuperior are licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+They are downloaded separately on first use. Neither the weights nor the
+upstream training scripts are included in this package.
+
 ## The llama.cpp binaries
 
 **MIT.** Copyright (c) 2023-2024 The ggml authors.

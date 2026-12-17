@@ -495,6 +495,16 @@ def sheetsage_roots() -> list:
 LORA_FOLDER = "loras"
 
 
+def lora_download_root() -> str:
+    """The local adapter destination, independent of external read-only libraries."""
+    override = _override_root()
+    if override:
+        return os.path.join(override, LORA_FOLDER)
+    folders = _folder_paths()
+    base = folders.models_dir if folders is not None else checkout_sibling_root()
+    return os.path.join(base, LORA_FOLDER)
+
+
 def lora_roots() -> list:
     """Where LoRA files are: ComfyUI's LoRA folders, then ``models/loras`` beside the checkout.
 

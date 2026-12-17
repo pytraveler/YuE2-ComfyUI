@@ -3895,3 +3895,20 @@ def test_the_count_beside_the_facts_names_the_lines_that_do_not_fit():
     assert nothing is None
     assert problem == {"text": "words not shown", "title": "No lyrics yet.", "warn": False}
 
+
+@needs_node
+def test_smart_replace_survives_the_browser_and_python_and_respects_a_manual_selection():
+    from yue2_comfy.inpaint import track
+
+    data = run_edits("""
+        const words = (stop, span) => e.wordsFor([2, stop], "one three", 1, 9, span, {smart: true});
+        const made = [words(3, null), words(4, null), words(3, {from: 1, to: 2}),
+                      words(3, {first: 2, stop: 3}), e.wordsFor([2, 3], "one three", 1, 9)];
+        const body = e.writeEdits(made);
+        const invalid = e.readEdits(JSON.stringify([{...made[0], smart: "false"}])).error;
+        console.log(JSON.stringify([body, e.writeEdits(e.readEdits(body).edits), invalid]));
+    """)
+    assert data[0] == data[1] and "smart" in data[2]
+    edits = track.read(data[0])
+    assert [edit.smart for edit in edits] == [True, False, False, False, False]
+    assert json.loads(track.written(edits)) == json.loads(data[0])

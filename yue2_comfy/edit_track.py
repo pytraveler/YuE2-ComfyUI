@@ -156,8 +156,8 @@ UNKNOWN = (
     "Edit Track works on songs this install has sung: connect it to 'YuE2 Generate Song', "
     "'YuE2 Render Plan' or 'YuE2 Decode Latents', or load a song that was saved with 'Save "
     "Audio' as FLAC or WAV. A lossy file -- MP3, Opus, AAC -- changes nearly every sample, so "
-    "the song behind it cannot be found. Editing a recording this pack never sang is a "
-    "milestone of its own and is not here yet."
+    "the song behind it cannot be found. For an outside recording, connect Load Audio "
+    "to YuE2 Import Audio and its output to this node."
 )
 
 VOICE_ONLY = (
@@ -212,7 +212,7 @@ SONG_TOOLTIP = (
 )
 
 AUDIO_TOOLTIP = (
-    "A song this pack has sung: the output of 'YuE2 Generate Song', 'YuE2 Render Plan' or "
+    "The output of 'YuE2 Import Audio', 'YuE2 Generate Song', 'YuE2 Render Plan' or "
     "'YuE2 Decode Latents', or a FLAC or WAV of one loaded with 'Load Audio'. Optional: with "
     "nothing joined here the node opens the song chosen with 'Saved songs...'.\n\n"
     "An MP3 or another lossy file changes nearly every sample, and the song behind it is not "
@@ -284,7 +284,7 @@ DESCRIPTION = (
     "edit stays as it was.\n\n"
     "Open 'Edit track...', select a stretch and press Retake, Cut, Notes..., Go on..., "
     "Break... or Style...; click a line of the words to sing it with other words, or drag a "
-    "section to move it. Works on songs this pack has sung.\n\n"
+    "section to move it. For outside recordings, use YuE2 Import Audio first.\n\n"
     "Hearing the words takes Qwen3-ASR and its word aligner, and finding the bars takes the "
     "voice separator; each is downloaded the first time it is needed."
 )
@@ -961,6 +961,12 @@ def _edit_adapters(wanted, settings, unique_id):
 
     inherited = adapters(settings, unique_id) if not wanted or any(
         edit.op not in AUDIO_EDITS and edit.loras is None for edit in wanted) else ()
+    if inherited and settings.get("import_adapter"):
+        from .lora import catalogue
+
+        if len(inherited) != 1 or catalogue.identity(inherited[0].path) != settings["import_adapter"]:
+            refuse(unique_id, "The v9 adapter used for this recording has changed. Restore the original "
+                              "nar_lora_joint_v9_comfyui.safetensors before editing.")
     prepared, choices = [], []
     for index, edit in enumerate(wanted):
         if edit.loras is None:
@@ -2038,13 +2044,12 @@ class YuE2EditTrack:
                         raise InterruptedError("Cancelled between edits")
                     opens = low + (top - low) * index / len(wanted)
                     closes = low + (top - low) * (index + 1) / len(wanted)
-                    span = None
+                    span, changed = None, ""
                     if track.needs_times(edit):
                         found_by = opens + (closes - opens) * TIMES_SHARE
-                        span = self._span(state, edit, sound, rate, settings, index,
-                                          track.sound_name(name, history),
-                                          name if not history else "",
-                                          Band(progress, opens, found_by), listened, went)
+                        span, changed = self._span(
+                            state, edit, sound, rate, settings, index, track.sound_name(name, history),
+                            name if not history else "", Band(progress, opens, found_by), listened, went)
                         opens = found_by
                     try:
                         step = track.plan(state, edit, span)
@@ -2068,7 +2073,7 @@ class YuE2EditTrack:
                         walked.append(made)
                     asked = ""
                     if step.kind in ("words", "extend"):
-                        asked = chr(10).join(step.now)
+                        asked = changed or chr(10).join(step.now)
                     elif step.kind in ("retake", "notes", "restyle") and ears is not None:
                         found_by = opens + (closes - opens) * TIMES_SHARE
                         asked = self._words_there(place, state, step, sound, rate, name, history,
@@ -2204,14 +2209,14 @@ class YuE2EditTrack:
 
     def _span(self, state, edit, waveform, rate: int, settings, index: int, sound: str,
               saved: str, progress, listened=None, went=None):
-        """The frames the lines one edit rewrites are sung over, from the song's own word times.
+        """The frames to sing and, for Smart Replace, the replacement words to score.
 
         The score knows a note for every syllable but not which line the
         singer was on, and the grid's sections are whole verses, so a line is
         placed by hearing it: the forced aligner is given the words and says
         when each is sung. It hears the song a section at a time
         (``_heard_by_sections``), the answer is kept beside the song, and the
-        region opens at the last word of the line before --
+        usual region opens at the last word of the line before --
         the model sings that word again and runs into the new line, which is
         what the stand measured as the difference between every word sung and
         a line that starts late. A song this run made go on is timed as
@@ -2240,12 +2245,18 @@ class YuE2EditTrack:
                                    state, settings)
             log.info("[yue2_comfy.edit_track] %d words timed in %.1f s", len(times),
                      time.perf_counter() - began)
+        if edit.smart:
+            part = lines.replacement(state.lyrics, times, *edit.lines, edit.text)
+            if part is not None:
+                start, stop, changed = part
+                if stop <= state.frames * FRAME_SECONDS:
+                    return (round(start / FRAME_SECONDS), round(stop / FRAME_SECONDS)), changed
         try:
             start, stop = lines.region(state.lyrics, times, edit.lines[0], edit.lines[1])
         except ValueError as error:
             raise _Refused("{}: {}".format(where, error))
         return (int(round(start / FRAME_SECONDS)),
-                state.frames if stop is None else int(round(stop / FRAME_SECONDS)))
+                state.frames if stop is None else int(round(stop / FRAME_SECONDS))), ""
 
     def _words_there(self, place, state, step, sound, rate: int, name: str, history, progress,
                      listened, went=None, settings=None) -> str:

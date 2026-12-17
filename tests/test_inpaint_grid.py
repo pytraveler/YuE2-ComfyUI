@@ -322,3 +322,14 @@ def test_a_score_that_sings_nothing_leaves_the_voice_out_of_it():
     sheet = notation.read(score(("intro", ['"C"z16', '"C"z16'])))
     mix, voice = sung_and_played(notation.read(SYNTHETIC), 1.0, 1.0)
     assert grid.measured(sheet, mix, RATE, voice=voice).by_voice is False
+
+
+def test_a_retake_uses_the_bar_when_both_seams_open_on_the_same_pickup():
+    sheet = notation.read(notation.blank(4, 82))
+    clock = grid.Grid(offset=0.42, rate=0.995, tick=grid.tick_seconds(sheet), starts=grid.starts_of(sheet))
+    marks = grid.seams(sheet)
+    marks[1] = grid.Seam(1, -3, -3, 13)
+    marks[2] = grid.Seam(2, 13, 13, 29)
+    assert grid.retake_frames(sheet, clock, marks, 1, 2, 300) == (clock.moment(1), clock.moment(2))
+    with pytest.raises(ValueError, match="not a stretch"):
+        grid.retake_frames(sheet, clock, marks, 1, 2, 10)

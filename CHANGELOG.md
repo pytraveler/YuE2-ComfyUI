@@ -7,6 +7,23 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.22.0 - 2026-12-17
+
+- **YuE2 Import Audio** prepares an existing recording for Edit Track with
+  YuE2-3B. Retake by seconds or connect an ABC score to edit bars. The
+  original audio is saved with the song. Thanks to
+  [Mikhail Sirotkin (@mnsir)](https://github.com/mnsir) for the proposal,
+  measurements and MERT implementation notes in
+  [#20](https://github.com/pytraveler/YuE2-ComfyUI/issues/20).
+- **Smart Replace** in Edit Track narrows a lyric change to the words
+  replaced in a line. Manual selections and previously saved edits keep
+  their original ranges.
+- **Template 13 - Import and edit a recording** connects Refined + HeadBeats,
+  automatic lyric recognition, Import Audio and Edit Track. Choose a file,
+  run once, then click a lyric line in the track editor.
+- A Retake uses the selected bar lines if both ends would otherwise snap
+  to the same vocal pickup.
+
 ## 0.21.0 - 2026-12-15
 
 - Select `rs_256_v1` in **YuE2 Options** to decode a performance through

@@ -153,7 +153,7 @@ const ASKED_STYLE = `
 .yue2-asked-title { font-size: 14px; font-weight: 600; }
 .yue2-asked-text { font-size: 13px; line-height: 1.5; white-space: pre-line; overflow: auto;
     color: var(--descrip-text, #bbb); }
-.yue2-asked-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.yue2-asked-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 .yue2-asked button { font: inherit; font-size: 12px; padding: 5px 14px; border-radius: 6px;
     cursor: pointer; color: var(--input-text, #ddd); background: var(--comfy-input-bg, #2b2b2b);
     border: 1px solid var(--border-color, #4e4e4e); }
@@ -162,8 +162,9 @@ const ASKED_STYLE = `
 .yue2-asked button.yue2-asked-danger { background: #B4433A; border-color: #B4433A; color: #fff; }
 `;
 
+/** Resolves to true for OK, false on dismissal, or "alternative" for the optional third action. */
 export function confirmed(text, { title = "", ok = "OK", cancel = "Cancel",
-                                  danger = false } = {}) {
+                                  danger = false, alternative = "" } = {}) {
     installStyle(ASKED_STYLE_ID, ASKED_STYLE);
     return new Promise((resolve) => {
         let answer = false;
@@ -180,6 +181,14 @@ export function confirmed(text, { title = "", ok = "OK", cancel = "Cancel",
             made.close();
         });
         row.appendChild(no);
+        if (alternative) {
+            const other = element("button", "", alternative);
+            other.addEventListener("click", () => {
+                answer = "alternative";
+                made.close();
+            });
+            row.appendChild(other);
+        }
         row.appendChild(yes);
         made.panel.appendChild(row);
         yes.focus();

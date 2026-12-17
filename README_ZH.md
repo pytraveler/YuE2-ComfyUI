@@ -1046,7 +1046,7 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
 `Edit track...` 把歌作为一条音轨打开：波形；波形上方是这首歌乐谱里的小节和段落，
 靠分离出的人声对到声音上；旁边是歌词，唱到哪句亮哪句；下面是上一次编辑的几版。
 
-![音轨窗口，标题是 Track -- YuE2 Edit Track，下面一行字 The song as this node hands it on. Nothing is sung until Render, and every take already sung is kept, so undoing an edit or keeping another take costs nothing. 顶部是 Play、变灰的 Play selected、0:00 / 3:43、变灰的 Fit 和 Saved songs...，右边一个蓝色的 Render 按钮。段落条上依次是 intro, verse, chorus, verse, chorus, bridge, chorus, interlude, verse, chorus, outro，下面是从 4 到 91 的小节编号，再下面是整首歌的波形和从 0:00 到 3:30 的时间标尺。波形下方是 Nothing selected、变灰的 Retake 和 Cut，然后是 Notes...、Go on...、Break... 和变灰的 Undo last edit。右边是 Words 面板，里面是这首歌的俄语歌词，分在 [Verse], [Chorus], [Verse], [Chorus], [Verse], [Chorus], [Bridge] 和 [Outro] 下面。底部是两行字 The track is drawn. Select a stretch and press Retake or Cut. 和 No edits yet: the node hands the song on as it came in.，还有关于拖动、Alt、段落、滚轮、Space 和 Escape 的帮助说明，以及一个 Close 按钮](docs/track_editor_window.png)
+![音轨编辑器中有两个 Smart Replace 版本，已选中第二版。右下角是 Apply & Run 和 Close 按钮。](docs/track_editor_window.png)
 
 *一首 3:43 的歌第一次打开，还什么都没选。段落条上的名字是模型所写乐谱里的段落，
 不一定和旁边歌词里的标签对得上：这里乐谱写的是桥段，而歌词在同一位置是第三段主歌。
@@ -1064,6 +1064,11 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
   应用编辑。要撤销，点击 `Undo last edit`，再点 `Render`。
 - **导出。** `Export selected` 将当前预览的选区下载为 16 位 PCM WAV。如果小节起点
   早于录音起点，下载的片段从录音的第一个采样点开始。
+- **保存编辑。** 选好版本后点击 **Apply & Run**。如果 `audio` 输入已连接并启用，
+  且节点已记住原曲，选择 **Turn off & Run** 即可关闭输入并使用已保存的原曲，连线会保留。
+  **Keep on & Run** 会保留输入。种子改变或缓存为空时，歌曲可能会重新生成。
+  **Cancel** 返回编辑器。两种运行方式都会执行完整的工作流，包括 Save Audio 和其他所有
+  启用的输出节点。**Close** 只关闭窗口。
 - **演唱。** 这些按钮只是把一项编辑写进节点的列表，什么都不唱。`Render` 只运行这一个
   节点，所以几项编辑可以在一次运行里完成，手滑点错一下也不会白白占用显卡一分钟。
   几版上方有一个蓝框，说明下一次运行要做什么，并带一个执行它的按钮：`Sing it`、

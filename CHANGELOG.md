@@ -7,6 +7,14 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.22.1 - 2026-12-17
+
+- **Apply & Run** in Edit Track closes the editor and runs the full workflow
+  with the chosen take, including Save Audio. **Render** still previews edits
+  in the editor and **Close** only closes the window.
+- When a saved original is available, **Apply & Run** offers to switch off
+  the connected `audio` input and use that song. The cable stays connected.
+
 ## 0.22.0 - 2026-12-17
 
 - **YuE2 Import Audio** prepares an existing recording for Edit Track with

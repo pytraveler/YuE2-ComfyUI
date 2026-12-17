@@ -889,6 +889,7 @@ class TrackWindow {
         this.lift = null;
         this.view = null;
         this.working = false;
+        this.queueingWorkflow = false;
         this.isClosed = false;
         this.width = 0;
         this.height = 0;
@@ -943,8 +944,8 @@ class TrackWindow {
         panel.appendChild(element("h3", "", "Track \u2014 "
             + (this.node.title || "YuE2 Edit Track")));
         panel.appendChild(element("p", "yue2-t-sub",
-            "The song as this node hands it on. Nothing is sung until Render, and every take "
-            + "already sung is kept, so undoing an edit or keeping another take costs nothing."));
+            "Use Render to preview edits here. Choose a take, then Apply & Run to run the "
+            + "whole workflow, including Save Audio. Close only closes this window."));
 
         const top = element("div", "yue2-t-bar");
         this.playButton = element("button", "", "Play");
@@ -982,8 +983,8 @@ class TrackWindow {
         this.placeLabel = element("span", "yue2-t-facts", "");
         top.appendChild(this.placeLabel);
         this.renderButton = element("button", "yue2-t-go", "Render");
-        this.renderButton.title = "Run this node alone, with the edits listed below. The song it "
-            + "hands on and the track drawn here both come from that run.";
+        this.renderButton.title = "Preview the edits in this node. Use Apply & Run to run the "
+            + "whole workflow, including Save Audio.";
         this.renderButton.addEventListener("click", () => this.render());
         top.appendChild(this.renderButton);
         panel.appendChild(top);
@@ -1119,7 +1120,13 @@ class TrackWindow {
 
         const foot = element("div", "yue2-t-foot");
         foot.appendChild(element("span", "yue2-t-grow"));
+        this.applyButton = element("button", "yue2-t-go", "Apply & Run");
+        this.applyButton.title = "Run the whole workflow once with the listed edits and chosen "
+            + "take, including Save Audio and all other active outputs.";
+        this.applyButton.addEventListener("click", () => this.applyAndRun());
+        foot.appendChild(this.applyButton);
         const done = element("button", "", "Close");
+        done.title = "Close the editor without running the workflow.";
         done.addEventListener("click", () => this.close());
         foot.appendChild(done);
         panel.appendChild(foot);
@@ -1621,7 +1628,8 @@ class TrackWindow {
         this.styleButton.title = drawn && !this.payload?.score ? NO_STYLE_HERE : STYLE_WHY;
         this.undoButton.disabled = busy || !edits.length;
         this.songsButton.disabled = busy;
-        this.renderButton.disabled = busy;
+        this.renderButton.disabled = busy || this.queueingWorkflow;
+        this.applyButton.disabled = busy || this.queueingWorkflow || Boolean(error);
         this.paintKnobs();
         if (this.loop && this.loop !== this.selection) this.stopSound();
         const entry = this.songEntry();
@@ -4032,8 +4040,54 @@ class TrackWindow {
         this.render();
     }
 
+    async applyAndRun() {
+        if (this.working || this.queueingWorkflow || this.isClosed) return;
+        if (this.editing || this.going || this.breaking || this.restyling) {
+            this.setStatus(this.editing
+                ? "Click Sing these words to add the new words first, or cancel the change."
+                : "Add the unfinished edit to the list or cancel it first.", true);
+            return;
+        }
+        if (this.take === BEFORE && this.payload?.before && this.sameEdit()) {
+            this.setStatus("Choose a take or undo the last edit first.", true);
+            return;
+        }
+        this.queueingWorkflow = true;
+        this.paintButtons();
+        try {
+            const original = nodeSong(this.node);
+            if (original && audioJoined(this.node)) {
+                const choice = await confirmed(
+                    "With audio on, a new seed or an empty cache can make ComfyUI generate "
+                    + "the song again. Your edits belong to the saved original.\n\n"
+                    + "Turn off audio to use that original. The cable stays connected.",
+                    { title: "Turn off audio before running?", ok: "Turn off & Run",
+                      alternative: "Keep on & Run" });
+                if (!choice || this.isClosed || this.working) return;
+                if (original !== nodeSong(this.node)) {
+                    this.setStatus("The song changed. Check the track before running.", true);
+                    return;
+                }
+                if (choice === true && audioOn(this.node)) toggleAudio(this.node);
+            }
+            const queued = await app.queuePrompt(0, 1);
+            if (this.isClosed) return;
+            if (queued === false) {
+                this.setStatus("Check the ComfyUI queue and any workflow errors.", true);
+                return;
+            }
+            this.close();
+        } catch (error) {
+            if (!this.isClosed) this.setStatus("Could not run the workflow: "
+                + (error?.message || error), true);
+        } finally {
+            this.queueingWorkflow = false;
+            if (!this.isClosed) this.paintButtons();
+        }
+    }
+
     async render() {
-        if (this.working) return;
+        if (this.working || this.queueingWorkflow) return;
         this.promptId = null;
         this.others = new Set();
         this.setWorking(true);
@@ -4175,7 +4229,7 @@ const STYLE = `
 .yue2-t-hint { font-size: 11px; line-height: 1.45; color: var(--descrip-text, #888);
     margin: 4px 0 0; }
 .yue2-t-foot { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
-.yue2-t-foot button { font-size: 13px; padding: 6px 14px; }
+.yue2-track .yue2-t-foot > button { margin: 0; font-size: 13px; padding: 6px 14px; }
 .yue2-t-summary { width: 100%; height: 100%; box-sizing: border-box; overflow: hidden;
     padding: 5px 8px; border-radius: 6px; cursor: pointer; font-family: system-ui, sans-serif;
     font-size: 11px; line-height: 16px; color: var(--input-text, #ddd);

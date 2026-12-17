@@ -1280,7 +1280,7 @@ and sections of the song's score, laid onto the sound by the separated voice;
 the words beside it, lit up as they are sung; under it the takes of the last
 edit.
 
-![The track window, titled Track -- YuE2 Edit Track, with the line The song as this node hands it on. Nothing is sung until Render, and every take already sung is kept, so undoing an edit or keeping another take costs nothing. On top Play, a greyed-out Play selected, 0:00 / 3:43, a greyed-out Fit and Saved songs..., and a blue Render button on the right. The section strip reads intro, verse, chorus, verse, chorus, bridge, chorus, interlude, verse, chorus, outro over bar numbers from 4 to 91, above the waveform of the whole song and a time ruler from 0:00 to 3:30. Under it Nothing selected, greyed-out Retake and Cut, then Notes..., Go on..., Break... and a greyed-out Undo last edit. On the right a Words panel with the song's Russian lyrics under [Verse], [Chorus], [Verse], [Chorus], [Verse], [Chorus], [Bridge] and [Outro]. At the bottom the lines The track is drawn. Select a stretch and press Retake or Cut. and No edits yet: the node hands the song on as it came in., the help on dragging, Alt, sections, the wheel, Space and Escape, and a Close button](docs/track_editor_window.png)
+![Edit Track with two Smart Replace takes. Take 2 is selected. Apply & Run and Close are in the lower right.](docs/track_editor_window.png)
 
 *A 3:43 song opened for the first time, with nothing selected yet. The names on
 the strip are the sections of the score the model wrote, and they need not match
@@ -1305,6 +1305,13 @@ same rule the node uses.*
 - **Exporting.** `Export selected` downloads the selected part of the track
   on screen as a 16-bit PCM WAV. For a bar that starts before the recording,
   the download begins at the first audio sample.
+- **Save the edit.** Choose a take and click **Apply & Run**. If the
+  `audio` input is connected and on, and the node remembers the original,
+  choose **Turn off & Run** to edit that saved song. The cable stays connected.
+  **Keep on & Run** uses the input, which can generate a new song if the seed
+  changes or the cache is empty. **Cancel** returns to the editor.
+  Both run buttons start the whole workflow, including Save Audio and all
+  other active outputs. **Close** only closes the window.
 - **Singing.** The buttons write an edit onto the node's list and sing
   nothing. `Render` runs this node alone, so several edits go in one run and a
   slip of the mouse costs no minute of the card. A blue box over the takes says

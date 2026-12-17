@@ -51,8 +51,8 @@ AUTO_WORDS_PER_LINE = 8
 LM_REPO = "m-a-p/YuE2-3B"
 VAE_REPO = "m-a-p/YuE2-Vae"
 VAE_LEGACY_REPO = "m-a-p/YuE2-Vae-legacy"
-VAE_RS_REPO = "goldhub/YuE2-RS-Finetunes"
-VAE_RS_REVISION = "0018f940fe3aa50013c39fb6663f5130aa922f2b"
+VAE_RS_REPO = "goldhub/YuE2-VAE-RS-x3"
+VAE_RS_REVISION = "bbe142eb29d7de26b1a9a713dfa723822fdfc6c4"
 VAE_RS_DIRNAME = "VAE-RS"
 VAE_RS_BYTES = 803071224
 VAE_RS_VARIANTS = {
@@ -185,7 +185,9 @@ LM_ALLOW = (WEIGHTS_NAME, MERGES_NAME, CONFIG_NAME, MANIFEST_NAME)
 VAE_ALLOW = (WEIGHTS_NAME, CONFIG_NAME, MANIFEST_NAME)
 
 COT_CHOICES = ("full", "melody", "off")
-VAE_CHOICES = ("standard", "legacy", *VAE_RS_VARIANTS)
+RS_CHAIN = "rs_256_v1"
+RS_DECODERS = (*VAE_RS_VARIANTS, RS_CHAIN)
+VAE_CHOICES = ("standard", "legacy", *RS_DECODERS)
 ATTENTION_CHOICES = ("sdpa", "fast", "flash")
 LEGACY_ATTENTION = {"cudnn": "fast"}
 """Attention choices this pack once offered, and what a workflow or a song that still names one gets.

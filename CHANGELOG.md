@@ -7,6 +7,18 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.21.0 - 2026-12-15
+
+- Select `rs_256_v1` in **YuE2 Options** to decode a performance through
+  Ruach Studio's U1 + D256 in FP32. Both files (39 + 813 MB, CC BY-NC 4.0)
+  download on demand with SHA-256 checks. `standard` remains the default.
+- Compare the same performance with **Decode Latents**. Local edits with
+  this decoder use the full song for context and may take longer.
+- Verified FTW 4.6B v2 BF16 and INT8 ConvRot in **Generate Song**.
+  **Generation Info** reports the FTW version in `model_title` and the text
+  report when available. Keep v1 and v2 in separate checkpoint folders.
+  [Issue #21](https://github.com/pytraveler/YuE2-ComfyUI/issues/21)
+
 ## 0.20.0 - 2026-12-15
 
 ### Added

@@ -1289,6 +1289,7 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 - `vae` —— `standard` 用来听，`legacy` 用来复现已发表的基准测试数字。
   `rs_x3_v1`、`rs_x3_v2`、`rs_x3_v3.1` 和 `rs_x3_v3.2` 是 Ruach Studio 的可选
   FP32 解码器，每个需要一个 803 MB 的文件。
+  选择 `rs_256_v1` 即可使用 U1 + D256（39 + 813 MB）。
 - `device`、`keep_model_loaded` —— 模型在哪儿跑，以及两次运行之间是否常驻。
 - `attention_backend` —— 写乐谱和演唱时用的注意力内核。默认的 `sdpa` 是 torch
   自带的；`fast` 把注意力拆开，交给 torch 的高效（efficient）内核去算，不用装任何
@@ -1348,6 +1349,12 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 要使用 Ruach Studio 的 [YuE2-RS-FTW-4.6B](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B)，
 请在 `checkpoint` 中选择 `yue2_rs_ftw_4.6b_bf16.safetensors`。加载器从文件头读取层数。
 要使用随文件附带的解码器，请选择 `vae=standard`。FTW 的层编号与 3B 不同，使用 FTW 时请断开 LoRA。
+
+[FTW v2](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2/tree/main/comfyui)
+和 v1 的文件名相同。建议分别放在 `models/checkpoints/FTW-v1/` 和
+`models/checkpoints/FTW-v2/` 中。手动选择 BF16 或 INT8 ConvRot 的 safetensors 文件。
+这些节点无需给 ComfyUI 打补丁。若文件头保留了官方 FTW 标题，Generation Info
+会在 `model_title` 和文本报告中显示版本，`model_name` 仍为文件名。
 
 新计划和已保存的歌曲会记录实际使用的文件。渲染时，选项中的 `auto` 保留计划所用的模型；
 明确选择另一个 checkpoint 则会覆盖它。编辑歌曲使用歌曲自己的模型。
@@ -1521,12 +1528,18 @@ INT8 检查点只在量化误差的范围内算是同一个模型，所以只有
 在 `YuE2 Options` 的 `vae` 中选择 VAE-RS，与 `checkpoint` 分开设置。
 `YuE2-VAE-RS-x3_v1.safetensors`、`YuE2-VAE-RS-x3_v2.safetensors`、
 `YuE2-VAE-RS-x3_v3.1.safetensors` 和 `YuE2-VAE-RS-x3_v3.2.safetensors`
-由 [Ruach Studio 和 Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-RS-Finetunes/tree/main/VAE-RS)
+由 [Ruach Studio 和 Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-VAE-RS-x3/tree/main/VAE-RS)
 发布。只有选中时才会下载，保存到 `ComfyUI/models/YuE2/VAE-RS/`。
 若 `download` 为 `off`，请手动放入该目录或已配置的 `models/vae` 文件夹。
 每个文件 803 MB，权重许可为 CC BY-NC 4.0。解码始终使用 FP32 并关闭 TF32；
 `low_vram` 通过缩小分块节省显存。用 `YuE2 Decode Latents` 可以比较同一次演唱的
 不同解码结果，无需重新生成演唱。默认值仍是 `standard`。
+
+使用 `rs_256_v1` 时，请将 `YuE2-VAE-RS-U1_v1_165K.safetensors` 和
+`YuE2-VAE-RS-D256_v1_60K.safetensors` 按原名放在同一文件夹。下载设置和许可证同上。
+节点会校验两个文件的 SHA-256。U1 处理整首歌的潜变量，D256 再分块解码。
+峰值超过 0.989 时会等比例降低双声道音量。局部编辑需要解码整首歌，
+仅在编辑区域交叉淡化拼接，长曲目可能需要更多时间。
 
 `YuE2 Write Song` 有自己的模型，取法相同，而且只在机器上一个 GGUF 都没有时才去取：
 

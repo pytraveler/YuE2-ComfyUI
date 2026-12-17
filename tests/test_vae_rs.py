@@ -344,3 +344,116 @@ def test_rs_oom_fallback_keeps_the_required_halo(monkeypatch, low_vram):
     assert calls == ([(256, 60), (64, 60)] if low_vram else [(1024, 60), (512, 60)])
     assert audio.shape == (1, 2, 4 * 1920)
     assert next(decoder.parameters()).device.type == "cpu"
+
+
+@pytest.fixture
+def chain_files(monkeypatch, tmp_path):
+    """Two tiny signed files in the download layout, outside real model roots."""
+    home = tmp_path / "VAE-RS"
+    home.mkdir()
+    for name in (vae_rs.U1, vae_rs.D256):
+        body = name.encode("ascii")
+        (home / name).write_bytes(body)
+        monkeypatch.setitem(vae_rs.CHAIN_FILES, name, (len(body), hashlib.sha256(body).hexdigest()))
+    monkeypatch.setattr(paths, "search_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr(paths, "models_root", lambda: str(tmp_path))
+    monkeypatch.setattr(checkpoints, "roots", lambda: [str(tmp_path)])
+    return home
+
+
+@pytest.mark.parametrize("part", [vae_rs.U1, vae_rs.D256])
+def test_chain_pins_both_files_in_options_loader_and_saved_song(chain_files, part):
+    variant = constants.RS_CHAIN
+    assert constants.VAE_CHOICES == ("standard", "legacy", *constants.VAE_RS_VARIANTS, variant)
+    main = chain_files.parent / "backbone.safetensors"
+    main.write_bytes(b"fixture")
+    path = vae_rs.find(paths.search_roots(), variant)
+    assert path == str(chain_files / vae_rs.D256)
+    vae_rs.verify_chain(path)
+    files = discovery.Files(repack=str(main), vae=path)
+    settings = dict(constants.DEFAULT_OPTIONS, vae=variant)
+    checkpoints.remember(settings, files)
+    settings = json.loads(json.dumps(settings))
+    assert checkpoints.pinned(settings) == files
+    mark = nodes.YuE2Options.IS_CHANGED(vae=variant)
+    key = loader._cache_key(files, "cpu", variant)
+    replaced = chain_files / part
+    before = replaced.stat()
+    replaced.write_bytes(b"x" * before.st_size)
+    os.utime(replaced, ns=(before.st_atime_ns, before.st_mtime_ns + 2000000000))
+    assert nodes.YuE2Options.IS_CHANGED(vae=variant) != mark
+    assert loader._cache_key(files, "cpu", variant) != key
+    with pytest.raises(ValueError, match="SHA256"):
+        vae_rs.verify_chain(path)
+    with pytest.raises(ValueError, match="missing or changed"):
+        checkpoints.pinned(settings)
+    replaced.unlink()
+    assert not vae_rs.find(paths.search_roots(), variant)
+    with pytest.raises(ValueError, match="missing or changed"):
+        checkpoints.pinned(settings)
+
+
+def test_one_missing_chain_file_never_falls_back_to_x3(chain_files, monkeypatch):
+    (chain_files / vae_rs.U1).unlink()
+    write_rs(chain_files / "renamed.safetensors")
+    monkeypatch.setattr(download, "fetch", no_download)
+    with pytest.raises(FileNotFoundError, match=vae_rs.U1):
+        download.ensure({"vae": constants.RS_CHAIN, "download": "off"})
+
+
+def test_chain_download_is_pinned_and_checks_each_digest(chain_files, monkeypatch):
+    def fetch(repo, wanted, title, progress, revision, sizes):
+        assert (repo, revision) == (constants.VAE_RS_REPO, constants.VAE_RS_REVISION)
+        assert set(wanted.values()) == {str(chain_files / name) for name in vae_rs.CHAIN_FILES}
+        assert sizes == {"VAE-RS/" + name: len(name) for name in vae_rs.CHAIN_FILES}
+        (chain_files / vae_rs.U1).write_bytes(b"?" * len(vae_rs.U1))
+
+    monkeypatch.setattr(download, "fetch", fetch)
+    with pytest.raises(ValueError, match="SHA256"):
+        download.fetch_decoder(constants.RS_CHAIN)
+
+
+def test_chain_overload_uses_one_gain_and_keeps_quiet_audio_unchanged():
+    torch = pytest.importorskip("torch")
+    from yue2_comfy import generate
+
+    class Loud(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.ones(1))
+            self.config = types.SimpleNamespace(decode_core_frames=1024, decode_halo_frames=64,
+                                                peak_limit=0.989)
+
+        def decode_tiled(self, latent, **kwargs):
+            return latent[:, :2]
+
+    models = types.SimpleNamespace(vae=Loud(), device=torch.device("cpu"), lm=None)
+    peaks = torch.tensor([[2., -1.], [0.2, 0.1]])
+    loud, _ = generate.decode(models, peaks)
+    quiet, _ = generate.decode(models, peaks / 4)
+    torch.testing.assert_close(loud[0], peaks.T * (0.989 / 2))
+    assert torch.equal(quiet[0], peaks.T / 4)
+
+
+def test_multi_region_edit_uses_one_global_decode_and_preserves_untouched_audio(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from yue2_comfy.inpaint import core
+
+    config = types.SimpleNamespace(downsampling_ratio=1920, decode_halo_frames=64, whole_song_context=True)
+    models = types.SimpleNamespace(vae=types.SimpleNamespace(config=config))
+    latents = torch.zeros(900, 64)
+    base = torch.zeros(2, 900 * 1920)
+    calls = []
+
+    def decode(models, z, *args, **kwargs):
+        calls.append(len(z))
+        return torch.ones_like(base).unsqueeze(0), {"seconds_of_audio": len(z) / 25}
+
+    monkeypatch.setattr(core.generate, "decode", decode)
+    audio, timing = core.laid(models, base, latents, [(150, 200), (700, 750)])
+    assert calls == [900]
+    assert timing["seconds_of_audio"] == 36
+    for frame in (0, 400, 899):
+        assert not audio[..., frame * 1920].any()
+    for frame in (170, 710):
+        assert audio[..., frame * 1920].all()

@@ -24,7 +24,7 @@ import threading
 from typing import NamedTuple
 
 from . import devices, paths, placement
-from .constants import LM_REPO, MERGES_BYTES, VAE_RS_VARIANTS, install_command
+from .constants import LM_REPO, MERGES_BYTES, RS_DECODERS, install_command
 from .discovery import Files, locate  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -215,7 +215,7 @@ def load_repack(path: str, device, variant: str = "standard", progress=None,
     217 tensors of the same shapes, and the strict load would take it under the
     legacy name without a word -- all 217 differ in value, measured 2026-09-18.
     """
-    if variant in VAE_RS_VARIANTS and not decoder_path:
+    if variant in RS_DECODERS and not decoder_path:
         raise ValueError("The repack does not contain the selected VAE-RS decoder. "
                          "Enable downloads in YuE2 Options or install that decoder separately.")
     if variant == "legacy" and not decoder_path:
@@ -308,7 +308,7 @@ def load_vae(weights_path: str, variant: str = "standard"):
     stage, which is half a gigabyte and about a tenth of a second each way --
     cheaper than holding it on the card while the LM is generating.
     """
-    if variant in VAE_RS_VARIANTS:
+    if variant in RS_DECODERS:
         from . import vae_rs
 
         return vae_rs.load(weights_path, variant)
@@ -405,10 +405,13 @@ def _cache_key(files: Files, device, variant: str, low_vram: bool = False):
     decoder replaced or downloaded again next to a resident repack is read
     again rather than served stale.
     """
+    from . import vae_rs
+
+    decoder = tuple(vae_rs.stamp(files.vae, variant, _stamp)) if files.vae else None
     if files.repack:
-        return (_stamp(files.repack), _stamp(files.vae) if files.vae else None,
+        return (_stamp(files.repack), decoder,
                 str(device), variant, bool(low_vram))
-    return (_stamp(files.lm), _stamp(files.vae), _stamp(files.merges),
+    return (_stamp(files.lm), decoder, _stamp(files.merges),
             str(device), variant, bool(low_vram))
 
 

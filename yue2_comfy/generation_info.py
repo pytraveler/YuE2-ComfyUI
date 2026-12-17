@@ -18,6 +18,8 @@ def encode(style, lyrics, seed, settings, score="") -> str:
     data = {"format_version": 1, "lyrics": lyrics or "", "seed": None if seed is None else normalize_seed(seed),
             "style": style or "", "model_name": source.get("name", ""),
             "steps": int(settings["ode_steps"]), "settings": public, "score_abc": score or ""}
+    if source.get("title"):
+        data["model_title"] = source["title"]
     return json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
 
 
@@ -60,4 +62,6 @@ class YuE2GenerationInfo:
     def extract(self, generation_info):
         data = read(generation_info)
         text = "Model: {model_name}\nSeed: {seed}\nSteps: {steps}\n\nStyle:\n{style}\n\nLyrics:\n{lyrics}".format(**data)
+        if isinstance(data.get("model_title"), str) and data["model_title"]:
+            text = "Checkpoint: " + data["model_title"] + "\n" + text
         return (data["lyrics"], data["seed"], data["style"], data["model_name"], data["steps"], text)

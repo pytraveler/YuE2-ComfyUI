@@ -762,17 +762,23 @@ def fetch_backbone(progress=None) -> None:
 
 
 def fetch_decoder(variant: str, progress=None) -> None:
-    """One of m-a-p's two decoders, on its own.
+    """Fetch a decoder independently of the singing model.
 
     On its own is what a legacy run needs on a machine that has the backbone
     already, in either shape: see ``ensure``.
     """
-    from .constants import VAE_RS_BYTES, VAE_RS_REPO, VAE_RS_REVISION, VAE_RS_VARIANTS
+    from .constants import RS_CHAIN, RS_DECODERS, VAE_RS_BYTES, VAE_RS_REPO, VAE_RS_REVISION
 
-    if variant in VAE_RS_VARIANTS:
+    if variant in RS_DECODERS:
         from . import vae_rs
 
         wanted = vae_rs.wanted(variant)
+        if variant == RS_CHAIN:
+            sizes = {vae_rs.remote_name(name): size for name, (size, _) in vae_rs.CHAIN_FILES.items()}
+            fetch(VAE_RS_REPO, wanted, "Downloading U1 and D256 ({})".format(human_size(sum(sizes.values()))),
+                  progress, revision=VAE_RS_REVISION, sizes=sizes)
+            vae_rs.verify_chain(wanted[vae_rs.remote_name(vae_rs.D256)])
+            return
         fetch(VAE_RS_REPO, wanted,
               "Downloading the {} decoder ({})".format(variant, human_size(VAE_RS_BYTES)),
               progress, revision=VAE_RS_REVISION)
@@ -909,7 +915,7 @@ def ensure(settings: dict, progress=None):
     the search already found somewhere else is not fetched a second time.
     """
     from . import checkpoints, discovery
-    from .constants import VAE_RS_VARIANTS
+    from .constants import RS_DECODERS
 
     explicit = checkpoints.selected(settings, progress)
     if explicit is not None:
@@ -928,7 +934,7 @@ def ensure(settings: dict, progress=None):
                 "and the node will fetch {} itself.".format(
                     "it" if backbone else "them")) from absent
 
-    external = variant == "legacy" or variant in VAE_RS_VARIANTS
+    external = variant == "legacy" or variant in RS_DECODERS
     if backbone and (external or settings.get("download", "auto") != "comfy-org"):
         fetch_decoder(variant, progress)
     elif source == "original":

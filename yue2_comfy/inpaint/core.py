@@ -726,6 +726,9 @@ def _window(frames: int, changed, halo: int, hop: int, samples: int):
 def splice(models, old, latents, region, count: int, progress=None, band=None, cancelled=None):
     """The edited song's sound: the old sound, with a decoded window of the new one laid in.
 
+    U1 normalizes over the entire time axis. Give it all the latents, as well
+    as one common peak adjustment, then crossfade only the edited window.
+
     ``old`` is the song's sound before the edit, [channels, samples]. ``latents``
     are the whole edited song's, and ``region`` and ``count`` say which old
     frames went and how many new ones came. Returns [1, channels, samples]
@@ -740,6 +743,8 @@ def splice(models, old, latents, region, count: int, progress=None, band=None, c
     changed = (max(0, region.start - ops.MARGIN), min(frames, region.start + count + ops.MARGIN))
     first, end, left, right = _window(frames, changed, halo, hop, samples)
     low, high = max(0, first - halo), min(frames, end + halo)
+    if getattr(vae.config, "whole_song_context", False):
+        low, high = 0, frames
     decoded, timing = generate.decode(models, latents[low:high], progress, cancelled,
                                       stages=None if band is None else (band,))
     offset = (first - low) * hop
@@ -800,6 +805,10 @@ def laid(models, base, latents, changed, progress=None, band=None, cancelled=Non
     result = base.detach().to(device="cpu", dtype=torch.float32).clone()
     ramp = _ramp()
     timing = {}
+    whole = None
+    if runs and getattr(vae.config, "whole_song_context", False):
+        whole, timing = generate.decode(models, latents, progress, cancelled,
+                                        stages=None if band is None else (band,))
     for index, run in enumerate(runs):
         first, end, left, right = _window(frames, run, halo, hop, samples)
         low, high = max(0, first - halo), min(frames, end + halo)
@@ -807,8 +816,11 @@ def laid(models, base, latents, changed, progress=None, band=None, cancelled=Non
         if band is not None:
             step = (band[1] - band[0]) / len(runs)
             share = (band[0] + step * index, band[0] + step * (index + 1), band[2])
-        decoded, spent = generate.decode(models, latents[low:high], progress, cancelled,
-                                         stages=None if share is None else (share,))
+        if whole is None:
+            decoded, spent = generate.decode(models, latents[low:high], progress, cancelled,
+                                             stages=None if share is None else (share,))
+        else:
+            decoded, spent, low = whole, {}, 0
         for key, value in spent.items():
             if isinstance(value, (int, float)):
                 timing[key] = timing.get(key, 0.0) + value

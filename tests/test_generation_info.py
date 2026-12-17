@@ -27,3 +27,22 @@ def test_export_and_extract_keep_the_used_values_and_hide_local_paths():
 def test_bad_or_unknown_info_has_a_useful_error(text):
     with pytest.raises(ValueError, match="generation_info"):
         generation_info.YuE2GenerationInfo().extract(text)
+
+
+@pytest.mark.parametrize("title,expected", [("YuE2-RS-FTW-4.6B", "YuE2-RS-FTW-4.6B v1"),
+                                             ("YuE2-RS-FTW-4.6B v2", "YuE2-RS-FTW-4.6B v2"),
+                                             ("/private/local/model", "")])
+def test_ftw_title_survives_without_changing_the_filename(tmp_path, title, expected):
+    from yue2_comfy import discovery
+
+    path = tmp_path / "same.safetensors"
+    header = json.dumps({"__metadata__": {"modelspec.title": title}}).encode()
+    path.write_bytes(len(header).to_bytes(8, "little") + header)
+    settings = dict(constants.DEFAULT_OPTIONS)
+    checkpoints.remember(settings, discovery.Files(repack=str(path)))
+    text = generation_info.encode("piano", "words", 1, settings)
+    assert json.loads(text).get("model_title", "") == expected
+    assert "/private" not in text
+    values = generation_info.YuE2GenerationInfo().extract(text)
+    assert values[3] == path.name
+    assert expected in values[5]

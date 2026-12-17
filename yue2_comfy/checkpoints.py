@@ -79,17 +79,45 @@ def _inside(path: str, allowed: list) -> bool:
     return False
 
 
+def _source_stamp(key, path, variant):
+    from . import vae_rs
+
+    if key != "vae":
+        return _stamp(path)
+    stamp = vae_rs.stamp(path, variant, _stamp)
+    return stamp if stamp and None not in stamp else None
+
+
+def _ftw_title(path):
+    """Only expose known public FTW titles, never arbitrary local metadata."""
+    from .loader import read_header
+
+    try:
+        meta = read_header(path).get("__metadata__")
+    except (OSError, ValueError):
+        return ""
+    title = meta.get("modelspec.title") if isinstance(meta, dict) else None
+    if title == "YuE2-RS-FTW-4.6B":
+        return title + " v1"
+    return title if title == "YuE2-RS-FTW-4.6B v2" else ""
+
+
 def remember(settings: dict, files) -> None:
     """Attach the resolved files, their identities and a public name to this run."""
     source = files._asdict()
     main = files.repack or files.lm
+    variant = settings.get("vae", "standard")
     settings[SOURCE] = {
         "choice": settings.get("checkpoint", "auto"),
         "files": source,
-        "stamps": {key: _stamp(path) for key, path in source.items() if path},
+        "stamps": {key: _source_stamp(key, path, variant) for key, path in source.items() if path},
         "name": os.path.basename(main),
-        "vae_variant": settings.get("vae", "standard"),
+        "vae_variant": variant,
     }
+    if files.repack:
+        title = _ftw_title(main)
+        if title:
+            settings[SOURCE]["title"] = title
 
 
 def pinned(settings: dict):
@@ -105,7 +133,7 @@ def pinned(settings: dict):
         if path and not _inside(path, allowed):
             raise ValueError("The checkpoint saved with this song or plan is outside the configured model folders. "
                              "Select it again in YuE2 Options and make a new plan or song.")
-        stamp = _stamp(path) if path else None
+        stamp = _source_stamp(key, path, source.get("vae_variant")) if path else None
         if path and (stamp is None or stamp != source.get("stamps", {}).get(key)):
             raise ValueError(
                 "The checkpoint files saved with this song or plan are missing or changed: "

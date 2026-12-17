@@ -1600,6 +1600,7 @@ when this node is not on the graph at all.
 - `vae` -- `standard` for listening, `legacy` to reproduce published benchmark
   numbers. `rs_x3_v1`, `rs_x3_v2`, `rs_x3_v3.1` and `rs_x3_v3.2` select Ruach
   Studio's optional FP32 decoders. Each needs its own 803 MB file.
+  Choose `rs_256_v1` for U1 + D256 (39 + 813 MB).
 - `device`, `keep_model_loaded` -- where the model runs and whether it stays
   resident between runs.
 - `attention_backend` -- the attention kernel for writing the score and
@@ -1678,6 +1679,14 @@ select `yue2_rs_ftw_4.6b_bf16.safetensors` in `checkpoint`. The loader
 builds the 38 layers from the file's header. Use `vae=standard` for the
 included decoder. Disconnect LoRA when using FTW, since its layer indices
 differ from those of the 3B model.
+
+[FTW v2](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2/tree/main/comfyui)
+uses the same filenames as v1. Keep the two releases in separate folders
+such as `models/checkpoints/FTW-v1/` and `models/checkpoints/FTW-v2/`.
+Select the BF16 or INT8 ConvRot safetensors file explicitly. No ComfyUI
+patch is needed for these nodes. Generation Info keeps the filename in
+`model_name` and reports the version in `model_title` and the readable
+text when the official title is present in the file header.
 
 New plans and songs remember their resolved files. Render options at `auto`
 preserve the plan's selection; another explicit checkpoint can override it.
@@ -1883,13 +1892,21 @@ VAE-RS is selected in `YuE2 Options` under `vae`, independently of `checkpoint`.
 The decoder files are `YuE2-VAE-RS-x3_v1.safetensors`,
 `YuE2-VAE-RS-x3_v2.safetensors`, `YuE2-VAE-RS-x3_v3.1.safetensors` and
 `YuE2-VAE-RS-x3_v3.2.safetensors`, published by
-[Ruach Studio and Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-RS-Finetunes/tree/main/VAE-RS).
+[Ruach Studio and Viktor Zhuromskyy](https://huggingface.co/goldhub/YuE2-VAE-RS-x3/tree/main/VAE-RS).
 They are downloaded into `ComfyUI/models/YuE2/VAE-RS/` only when selected;
 with `download` at `off`, place the file there or in a configured `models/vae`
 folder. Each is 803 MB and licensed CC BY-NC 4.0. The decoder runs in FP32
 with TF32 off, including in `low_vram`; that switch reduces tile size.
 Use `YuE2 Decode Latents` to compare decoders without singing the song again.
 `standard` remains the default.
+
+For `rs_256_v1`, keep `YuE2-VAE-RS-U1_v1_165K.safetensors` and
+`YuE2-VAE-RS-D256_v1_60K.safetensors` together under their original names.
+The same download settings and license apply. The loader verifies both
+SHA-256 digests. U1 processes the entire performance before D256 decodes
+the audio in tiles. Peaks over 0.989 lower the gain of both channels together.
+Local edits decode the whole song for context and blend in only the edited
+window. This can take longer on long tracks.
 
 `YuE2 Write Song` has a model of its own, fetched the same way and only when
 the machine has no GGUF at all:

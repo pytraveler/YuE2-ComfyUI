@@ -71,6 +71,14 @@ Only the explicitly selected VAE-RS variants import it.
 The two MIT notices in `vae_rs/licenses/` are copied from
 `m-a-p/YuE2-Vae/licenses/`.
 
+The 256 chain loader in `vae_rs/yue2_vae_rs256.py` is version 1.0.0 from
+`goldhub/YuE2-VAE-RS-x3`, revision
+`bbe142eb29d7de26b1a9a713dfa723822fdfc6c4`, `VAE-RS/kit/`, Apache-2.0.
+Upstream SHA256 is
+`d02b6a1d8e224ef7d17b521ddaf6b163de4753eaa09e23157e8a47636bfa3545`.
+Only the import of `yue2_vae_rs` is package-relative here. The x3 module
+in this kit matches the one above byte for byte.
+
 ## The ASCII rule does not apply here
 
 This project's own source is ASCII only. `modeling_yue2.py` contains 833

@@ -496,8 +496,10 @@ def _decode(models, latents, progress, cancelled, timing, band=None):
     low_vram = bool(getattr(models, "low_vram", False))
     z = latents.T.unsqueeze(0).contiguous()
     frames = int(z.shape[-1])
-    moved = placement.arrange(models, None, placement.decode_bytes(low_vram),
-                              "the decode")
+    work = placement.decode_bytes(low_vram)
+    if low_vram and getattr(vae.config, "whole_song_context", False):
+        work += placement.GIB // 2
+    moved = placement.arrange(models, None, work, "the decode")
     start = time.perf_counter()
     sizes = [LOW_VRAM_CORE_FRAMES if low_vram else int(vae.config.decode_core_frames)]
     smaller = LOW_VRAM_FALLBACK_CORE_FRAMES if low_vram else FALLBACK_CORE_FRAMES
@@ -529,7 +531,14 @@ def _decode(models, latents, progress, cancelled, timing, band=None):
         raise ValueError("The decoder produced non-finite audio")
     timing["decode"] = {"seconds": time.perf_counter() - start, "frames": frames,
                         "core_frames": core, "moved": moved}
-    return audio.clone().float().clamp_(-1, 1)
+    audio = audio.clone().float()
+    limit = getattr(vae.config, "peak_limit", None)
+    if limit is not None:
+        peak = float(audio.abs().max())
+        if peak > limit:
+            audio.mul_(limit / peak)
+        return audio
+    return audio.clamp_(-1, 1)
 
 
 def _forget_computed_weights(vae) -> None:

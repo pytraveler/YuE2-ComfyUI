@@ -81,8 +81,11 @@ its LICENSE and NOTICE are included beside it. SnakeBeta and Oobleck follow
 stable-audio-tools (Stability AI, MIT) and BigVGAN (NVIDIA, MIT), whose notices
 are included in `yue2_comfy/vendor/vae_rs/licenses/`.
 
-The optional VAE-RS x3 v1 and v2 weights are adaptations of YuE2-Vae under
-CC BY-NC 4.0. They are downloaded separately and are not redistributed here.
+The U1 + D256 loader in the same folder, `yue2_vae_rs256.py`, comes from
+[Ruach Studio](https://huggingface.co/goldhub/YuE2-VAE-RS-x3/tree/bbe142eb29d7de26b1a9a713dfa723822fdfc6c4/VAE-RS/kit)
+under Apache-2.0. This pack changes the x3 import to a relative import.
+The optional x3, U1 and D256 weights are CC BY-NC 4.0. They are downloaded
+separately and are not redistributed here.
 
 ## The example style lines
 

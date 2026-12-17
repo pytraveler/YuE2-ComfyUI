@@ -100,6 +100,7 @@ jobs:
                         yue2_comfy/nodes.py yue2_comfy/constants.py \
                         yue2_comfy/checkpoints.py yue2_comfy/generation_info.py \
                         yue2_comfy/vae_rs.py yue2_comfy/vendor/vae_rs/yue2_vae_rs.py \
+                        yue2_comfy/vendor/vae_rs/yue2_vae_rs256.py \
                         yue2_comfy/vendor/vae_rs/LICENSE yue2_comfy/vendor/vae_rs/NOTICE \
                         yue2_comfy/vendor/vae_rs/licenses/SnakeBeta-NVIDIA-MIT.txt \
                         yue2_comfy/vendor/vae_rs/licenses/stable-audio-tools-MIT.txt \

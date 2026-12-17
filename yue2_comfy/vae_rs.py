@@ -7,14 +7,35 @@ neither the old decoder nor its boundary calculations need to change.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 from types import SimpleNamespace
 
 from . import paths
 from .constants import (
-    VAE_RS_DIRNAME, VAE_RS_REPO, VAE_RS_REVISION, VAE_RS_VARIANTS,
+    RS_CHAIN, VAE_RS_DIRNAME, VAE_RS_REPO, VAE_RS_REVISION, VAE_RS_VARIANTS,
 )
+
+U1 = "YuE2-VAE-RS-U1_v1_165K.safetensors"
+D256 = "YuE2-VAE-RS-D256_v1_60K.safetensors"
+CHAIN_FILES = {
+    U1: (39327328, "fd84d3124839382df02ff4c6c84624b9db35e1e52a5c6e95ebe3166ffdfce841"),
+    D256: (813032752, "34ce31a4873d67a11454f9cb6e2f383572c6087a90d1aa81b2db3877544b1420"),
+}
+
+
+def companion(path):
+    """The saved decoder path is D256. Its U1 must be in the same folder."""
+    return os.path.join(os.path.dirname(path), U1)
+
+
+def stamp(path, variant, identity):
+    """Keep the one-file stamp stable and pin both members of a chain."""
+    if variant != RS_CHAIN:
+        return identity(path)
+    return [identity(path), identity(companion(path))]
+
 
 SIGNATURES = {
     "conv1.parametrizations.weight.original1": [2048, 64, 7],
@@ -56,11 +77,20 @@ def validate(path: str, variant: str) -> None:
 
 
 def find(roots: list, variant: str) -> str:
-    """Find a loose or renamed decoder within the same bounded model roots."""
+    """Find a published pair in one folder, or an x3 file even if renamed."""
     from .discovery import _homes
 
-    filename = VAE_RS_VARIANTS[variant][0]
     homes = [home for root in roots for home in _homes(root)]
+    if variant == RS_CHAIN:
+        for home in homes:
+            decoder = os.path.join(home, D256)
+            if os.path.isfile(decoder) and os.path.isfile(companion(decoder)):
+                for name, (size, _) in CHAIN_FILES.items():
+                    if os.path.getsize(os.path.join(home, name)) != size:
+                        raise ValueError("Wrong size for " + name + ". Replace the incomplete RS 256 file.")
+                return decoder
+        return ""
+    filename = VAE_RS_VARIANTS[variant][0]
     for home in homes:
         candidate = os.path.join(home, filename)
         if os.path.isfile(candidate):
@@ -104,10 +134,14 @@ def sweep(roots: list, found: dict, variant: str) -> None:
         found["vae"] = find(roots, variant)
 
 
+def remote_name(name):
+    return VAE_RS_DIRNAME + "/" + name
+
+
 def wanted(variant: str) -> dict:
-    filename = VAE_RS_VARIANTS[variant][0]
-    return {VAE_RS_DIRNAME + "/" + filename:
-            os.path.join(paths.models_root(), VAE_RS_DIRNAME, filename)}
+    names = CHAIN_FILES if variant == RS_CHAIN else [VAE_RS_VARIANTS[variant][0]]
+    return {remote_name(name): os.path.join(paths.models_root(), VAE_RS_DIRNAME, name)
+            for name in names}
 
 
 def locate(variant: str, quantization: str):
@@ -142,16 +176,39 @@ def locate(variant: str, quantization: str):
 
 def check_download(path: str, variant: str, cancelled=None) -> None:
     """Verify the published digest once, after a download of this release."""
+    _verify(path, VAE_RS_VARIANTS[variant][2], cancelled)
+    validate(path, variant)
+
+
+def _verify(path, expected, cancelled):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(4 * 1024 * 1024), b""):
             if cancelled is not None and cancelled():
                 raise InterruptedError("Cancelled while checking the VAE-RS download")
             digest.update(block)
-    if digest.hexdigest() != VAE_RS_VARIANTS[variant][2]:
+    if digest.hexdigest() != expected:
         raise ValueError("The YuE2 VAE-RS download does not match its published SHA256: "
                          + os.path.basename(path))
-    validate(path, variant)
+
+
+@functools.lru_cache(maxsize=8)
+def _verified_part(path, size, modified, expected):
+    """Hash each installed part once per file identity, even after a manual install."""
+    from .download import _interrupted
+
+    _verify(path, expected, _interrupted)
+
+
+def verify_chain(path):
+    if os.path.basename(path) != D256:
+        raise ValueError("RS 256 requires " + D256 + " beside " + U1)
+    for name, (size, digest) in CHAIN_FILES.items():
+        part = os.path.join(os.path.dirname(path), name)
+        info = os.stat(part)
+        if info.st_size != size:
+            raise ValueError("Wrong size for the RS 256 file " + name)
+        _verified_part(part, size, info.st_mtime_ns, digest)
 
 
 def load(path: str, variant: str):
@@ -160,8 +217,15 @@ def load(path: str, variant: str):
 
     from .vendor.vae_rs.yue2_vae_rs import load_decoder
 
-    validate(path, variant)
-    decoder = load_decoder(path, device="cpu", allow_standard=False)
+    chain = variant == RS_CHAIN
+    if chain:
+        from .vendor.vae_rs.yue2_vae_rs256 import load_chain
+
+        verify_chain(path)
+        decoder = load_chain(companion(path), path, device="cpu")
+    else:
+        validate(path, variant)
+        decoder = load_decoder(path, device="cpu", allow_standard=False)
 
     class Decoder(torch.nn.Module):
         """The upstream arithmetic and a config compatible with the pack."""
@@ -171,16 +235,22 @@ def load(path: str, variant: str):
             self.decoder = inner
             self.config = SimpleNamespace(
                 decode_core_frames=1024,
-                decode_halo_frames=max(16, *(inner.required_halo(core)
+                decode_halo_frames=max(16, *(self.required_halo(core)
                                             for core in (64, 256, 512, 750, 1024))),
                 downsampling_ratio=1920,
                 release_variant=variant,
+                whole_song_context=chain,
+                peak_limit=0.989 if chain else None,
             )
 
         def required_halo(self, core_frames=None):
+            if chain:
+                return self.decoder.d256.body_halo(core_frames or 1024)
             return self.decoder.required_halo(core_frames)
 
         def natural_output_length(self, frames):
+            if chain:
+                return self.decoder.d256.natural_output_length(2 * frames)
             return self.decoder.natural_output_length(frames)
 
         def decode(self, latent):

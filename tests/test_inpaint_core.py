@@ -428,6 +428,8 @@ def test_retakes_sing_the_stretch_again_and_keep_the_rest_of_the_song(models, so
         assert torch.equal(new[:20 - ops.MARGIN], old[:20 - ops.MARGIN])
         assert torch.equal(new[20 + count + ops.MARGIN:], old[32 + ops.MARGIN:])
         assert take.waveform.shape[-1] == sound.shape[-1] - (12 - count) * HOP
+        assert take.blended == ((region.start - ops.MARGIN - HALO) * HOP - ops.FADE_SAMPLES,
+                                (region.start + count + ops.MARGIN + HALO) * HOP + ops.FADE_SAMPLES)
         assert torch.equal(take.waveform[..., :HOP], sound[..., :HOP])
         assert torch.equal(take.waveform[..., -HOP:], sound[..., -HOP:])
         assert take.song.origin == core.ORIGIN

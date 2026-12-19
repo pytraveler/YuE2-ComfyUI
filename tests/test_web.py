@@ -1937,7 +1937,7 @@ def run_track_playback(check: str):
         const PLAYERS_KEPT = 5;
         const document = { activeElement: null };
         const nodeList = () => ({ edits: [] });
-        const singsAgain = op => op === "retake";
+        const singsAgain = op => op === "retake" || op === "words";
         const soundUrl = entry => entry.filename;
 
         class Audio extends EventTarget {
@@ -3990,3 +3990,28 @@ def test_smart_replace_survives_the_browser_and_python_and_respects_a_manual_sel
     edits = track.read(data[0])
     assert [edit.smart for edit in edits] == [True, False, False, False, False]
     assert json.loads(track.written(edits)) == json.loads(data[0])
+
+
+@needs_node
+def test_the_word_highlight_includes_each_takes_own_crossfades():
+    run_track_playback("""
+        const SKIN = {made: "green", madeEdge: "edge"};
+        const editor = playerWindow({kind:"words", at:[10, 11], chosen:0,
+            before:{index:-1, seconds:1}, takes:[
+                {index:0, seconds:1, blended:[8.78, 12.22]},
+                {index:1, seconds:1.2, blended:[8.78, 12.42]}]}, null);
+        editor.look = {};
+        editor.xOf = t => t * 100;
+        function fills(take) {
+            editor.take = take;
+            const rects = [];
+            editor.drawMade({save(){}, restore(){}, globalAlpha:1,
+                fillRect(x,y,w,h){ if(w>1)rects.push([Math.round(x),Math.round(w)]); }},0,50);
+            return rects;
+        }
+        assert.deepEqual(fills(0), [[878,122],[1100,122],[1000,100]]);
+        assert.deepEqual(fills(1), [[878,122],[1120,122],[1000,120]]);
+        assert.deepEqual(fills(BEFORE), [[1000,100]]);
+        delete editor.payload.takes[0].blended;
+        assert.deepEqual(fills(0), [[1000,100]]);
+    """)

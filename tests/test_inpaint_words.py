@@ -484,7 +484,11 @@ def test_smart_replace_keeps_the_lead_in_and_scores_only_the_replacement(monkeyp
     assert node._span(state, smart, *args) == ((1444, 1487), "BACK")
     assert node._span(state, old, *args) == ((36, 1487), "")
     times[8] = ("around", 57.96, 57.96)
-    assert node._span(state, smart, *args) == node._span(state, old, *args)
+    from yue2_comfy.edit_track import _Refused
+
+    with pytest.raises(_Refused, match="Select the sung phrase"):
+        node._span(state, smart, *args)
+    assert node._span(state, old, *args) == ((36, 1487), "")
 
 
 @pytest.mark.parametrize("text, start, stop, asked", [
@@ -527,3 +531,116 @@ def test_smart_replace_is_saved_per_edit_and_never_reuses_a_whole_line_take():
         assert not explicit.smart and not track.needs_times(explicit)
     with pytest.raises(ValueError, match="smart"):
         track.read(json.dumps([dict(item, smart="false")]))
+
+
+def test_collapsed_verse_never_sings_the_interlude(monkeypatch):
+    from yue2_comfy import edit_track
+
+    lyrics = "let go\n[Verse]\nkeep me here\nlast line"
+    times = [("let", 126, 127), ("go", 127.44, 128.32)] + [
+        (w, 164.32, 164.32) for w in "keep me here last line".split()]
+    editor = edit_track.YuE2EditTrack()
+    monkeypatch.setattr(editor, "_times_of", lambda *args: times)
+    state = track.State(lyrics, "", None, None, 5000)
+    args = (None, 48000, {}, 0, "source", "", None)
+    for text in ("keep us here", "keep me right here", "a different line"):
+        item = dict(op="words", lines=[2, 3], text=text)
+        old, auto = track.read(json.dumps([item, dict(item, smart=True)]))
+        assert editor._span(state, old, *args) == ((3184, 4106), "")
+        with pytest.raises(edit_track._Refused, match="Smart Replace"):
+            editor._span(state, auto, *args)
+
+
+def test_overlong_words_gaps_and_repaired_neighbours_need_verification():
+    from yue2_comfy.asr import align
+
+    lyric = "keep me right here"
+    part = lines.substitution(lyric, 0, 1, "keep us here")
+    times = align.Times(made_times(lyric))
+    assert lines.timed_part(part, times)
+    for lost in [(0, 1, 0, 0), (0, 0, 0, 1)]:
+        times.lost = lost
+        assert lines.timed_part(part, times) is None
+    times.lost = ()
+    times[2:] = [("right", 18, 19), ("here", 19, 20)]
+    assert lines.timed_part(part, times) is None
+    times[1] = ("me", .5, 18)
+    assert lines.timed_part(part, times) is None
+    times[1:] = [("me", .5, .9), ("right", 1, 1.4), ("here", 1.5, 1.5)]
+    assert lines.timed_part(part, times) is None
+
+
+def test_local_word_timing_needs_agreement_on_both_edges():
+    from yue2_comfy.inpaint import smart
+
+    assert smart.consensus([(1, 2)]) is None
+    assert smart.consensus([(1, 2), (1.1, 3), (2, 3)]) is None
+    assert smart.consensus([(1, 2), (4, 5), (4.1, 5.2)]) == pytest.approx((4.05, 5.1))
+
+
+def test_score_guides_the_search_on_the_edited_clock():
+    from yue2_comfy import notation
+    from yue2_comfy.inpaint import grid, smart
+
+    sheet = notation.read('X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=100\n'
+                          'V: Vocal clef=treble name="Vocal Melody" snm="Vocal"\n'
+                          'V: Ins clef=treble name="Ins Melody" snm="Inst."\nK:C\n'
+                          '% verse\nV: Vocal\nc4B4A4z4|\nV: Ins\nZ|\n')
+    clock = grid.Grid(1, 1, .15, (0, 16), True, (30, 34))
+    lyric = "[Verse]\nkeep me here"
+    part = lines.substitution(lyric, 1, 2, "keep us here")
+    score = smart.guide(track.State(lyric, "", sheet, clock, 1000), 1, part)
+    assert score == smart.Guide(30, 33, 31, 32)
+    assert smart.window([(w, 30, 30) for w in part.words], part, score, 40) == (30, 33)
+    assert smart.window([(w, 3, 3) for w in part.words], part, score, 40) is None
+    assert not smart.agrees([("me", 6, 6.8)], 0, 1, score)
+    assert not smart.agrees([("me", 31.4, 32)], 0, 1, score)
+    assert smart.agrees([("me", 31.2, 32)], 0, 1, score)
+
+
+def test_word_retry_checks_vocals_only_after_uncertain_mix(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from yue2_comfy import edit_track, download, devices
+    from yue2_comfy.asr import align, runtime
+
+    part = lines.substitution("keep me here", 0, 1, "keep us here")
+    editor = edit_track.YuE2EditTrack()
+    settings = dict(device="cpu", download="off")
+    source = torch.ones(1, 2, 20000)
+    args = (part, None, (10, 13), 20, source, 1000, "", settings, None, set())
+    monkeypatch.setattr(download, "ensure_aligner", lambda *_: "folder")
+    monkeypatch.setattr(download, "aligner_tokenizer", lambda *_: "reader")
+    monkeypatch.setattr(devices, "resolve", lambda *_: "cpu")
+    calls = []
+
+    def hear(folder, reader, device, clip, rate, text, key, **kw):
+        assert text == "keep me here"
+        pad = (clip.shape[-1] / rate - 3) / 2
+        times = align.Times([("keep", pad, pad + .7), ("me", pad + 1, pad + 1.8),
+                             ("here", pad + 2, pad + 3)])
+        times.lost = (0, int(clip.flatten()[0] > 0), 0)
+        return times
+
+    def voice(name, samples, rate, spans, settings, progress):
+        calls.append(spans)
+        return [(-samples[0, 9600:13400], rate)]
+
+    monkeypatch.setattr(runtime, "word_times", hear)
+    monkeypatch.setattr(edit_track, "_voices_of", voice)
+    assert editor._locate(*args) == pytest.approx((10.8, 11.92))
+    assert calls == [[(9600, 13400)]]
+    source.neg_()
+    assert editor._locate(*args) == pytest.approx((10.8, 11.92))
+    assert len(calls) == 1
+    monkeypatch.setattr(runtime, "word_times", lambda *a, **k: [])
+    assert editor._locate(*args) is None
+
+
+def test_local_word_retry_stops_before_the_next_line():
+    from yue2_comfy.inpaint import smart
+
+    times = [("keep", 0, 1), ("me", 1, 1), ("here", 2, 2.4)]
+    part = lines.substitution("keep me\nhere", 0, 1, "keep us")
+    assert smart.before_next_line((.8, 2.2), part, times) == pytest.approx((.8, 1.92))
+    times[-1] = ("here", 2, 2)
+    assert smart.before_next_line((.8, 2.2), part, times) is None

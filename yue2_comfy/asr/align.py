@@ -25,6 +25,37 @@ SNAP = 2
 PICKUP_WORDS = 3
 
 
+class Times(list):
+    """``[(word, start, stop)]`` that also says how sure the answer is.
+
+    ``lost`` holds, for each word, how many of its two time stamps came back
+    out of order and were put in place by ``repair``. A stretch whose words
+    are sung in it comes back with few of them lost; one that is given words
+    it does not hold all of comes back with many (``edit_track.PART_UNREAD``).
+    """
+
+    lost = ()
+
+
+def shifted(times, delta=0.0, first=0, stop=None):
+    """Move a slice to a different clock without losing the aligner's repair flags."""
+    found = Times((str(word), float(a) + delta, float(b) + delta)
+                  for word, a, b in times[first:stop])
+    found.lost = tuple(getattr(times, "lost", ())[first:stop])
+    return found
+
+
+def joined(parts):
+    """Join independently timed sections, including older ones without repair flags."""
+    found = Times()
+    lost = []
+    for part in parts:
+        found.extend(part)
+        lost.extend(getattr(part, "lost", ()) or (0,) * len(part))
+    found.lost = tuple(lost)
+    return found
+
+
 def normal(word: str) -> str:
     """A word as compared: lower case, yo as ye, letters and digits only."""
     lowered = word.lower().replace("\u0451", "\u0435")

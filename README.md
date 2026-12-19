@@ -1282,11 +1282,9 @@ edit.
 
 ![Edit Track with two Smart Replace takes. Take 2 is selected. Apply & Run and Close are in the lower right.](docs/track_editor_window.png)
 
-*A 3:43 song opened for the first time, with nothing selected yet. The names on
-the strip are the sections of the score the model wrote, and they need not match
-the tags of the lyrics beside them: here the score has a bridge where the lyrics
-have their third verse. The window lays the words on the score's sections by the
-same rule the node uses.*
+*Take 2 replaces "coat" with "hat". The bright band marks the words sung
+again. The lighter bands include the audio blended into the recording on
+each side. Select **As it was** to compare with the original.*
 
 - **Selecting.** A drag selects whole bars and snaps to them, and with Alt
   held, beats. Turn off `Snap to grid` to select by time. A click on the
@@ -1363,10 +1361,15 @@ same rule the node uses.*
   the full line. The editor uses Qwen3-ForcedAligner to locate the changed
   words and sings that part again with a small margin. This can help keep
   the singer in the same register. The editor scores takes on the replacement
-  words. A manual selection always takes priority. Turn the checkbox off to
-  sing the whole line starting with the previous line's last word. Saved
-  edits without the flag, insertions, deletions, whole lines and uncertain
-  timings use that same full-line mode.
+  words. When timing is uncertain, it checks the line with several short
+  clips, using vocal notes when they fit the lyrics. If needed, it tries
+  the isolated voice. If the boundaries still disagree, remove the pending
+  edit with **Undo last edit**, select the sung phrase on the waveform and
+  enter the new line again. A manual selection always takes priority.
+  Insertions, deletions and full rewrites use the whole line. Smart Replace
+  asks for a selection if this would include a long break. Turning it off
+  restores the original behaviour, starting at the previous line's last
+  word. Saved edits without the flag keep that behaviour.
 - **Notes...** opens the [score editor](#the-score-editor) on the song, with
   its words drawn under the notes. The
   bars whose notes changed are sung again, and changes far apart become edits

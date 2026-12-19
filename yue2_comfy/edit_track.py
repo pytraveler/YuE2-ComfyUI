@@ -43,6 +43,7 @@ import os
 import time
 
 from . import notation, songs
+from .asr import align
 from .constants import CATEGORY, DEFAULT_OPTIONS, FRAME_SECONDS, OPTIONS_TYPE
 from .edits import EDIT_TRACK_UI
 from .inpaint import grid, ops, track
@@ -1240,7 +1241,12 @@ def _times_read(name: str, text: str, since=None, sections: bool = False):
             return None
         if sections and kept.get("heard") != BY_SECTIONS:
             return None
-        return [(str(word), float(start), float(stop)) for word, start, stop in kept["times"]]
+        times = align.shifted(kept["times"])
+        if "lost" in kept:
+            times.lost = tuple(kept["lost"])
+            if len(times.lost) != len(times) or any(v not in (0, 1, 2) for v in times.lost):
+                return None
+        return times
     except (OSError, ValueError, KeyError, TypeError):
         log.debug("[yue2_comfy.edit_track] %s cannot be read and the words are timed again", path,
                   exc_info=True)
@@ -1259,6 +1265,8 @@ def _times_keep(name: str, text: str, times, since=None, sections: bool = False)
     kept = {"words": _said(text),
             "times": [[word, round(float(start), 3), round(float(stop), 3)]
                       for word, start, stop in times]}
+    if any(getattr(times, "lost", ())):
+        kept["lost"] = list(times.lost)
     if since is not None:
         kept["from"] = round(float(since), 3)
     if sections:
@@ -1351,7 +1359,7 @@ def _pair_key(marks, index: int) -> str:
 
 def _part_keep(key: str, times) -> list:
     """Keep the word times of one section, counted from where its stretch opens, and hand them back."""
-    kept = [(str(word), float(start), float(stop)) for word, start, stop in times]
+    kept = align.shifted(times)
     _PARTS[key] = kept
     _PARTS.move_to_end(key)
     while len(_PARTS) > _PARTS_KEEP:
@@ -1384,8 +1392,7 @@ def _parts_learn(sound, rate: int, windows, times) -> None:
                 if not index or first < marks[index - 1][0] / float(rate) - PART_SLACK:
                     continue
                 key = _pair_key(marks, index)
-            _part_keep(key, [(word, float(start) - opens, float(stop) - opens)
-                             for word, start, stop in chunk])
+            _part_keep(key, align.shifted(times, -opens, at - count, at))
     except Exception:
         log.debug("[yue2_comfy.edit_track] the sections of a song timed before were not "
                   "remembered", exc_info=True)
@@ -1501,7 +1508,7 @@ def _heard_after(place, name: str, samples, rate: int, marks, index: int, settin
              "order and %.0f%% heard with the section before it, so it is timed there",
              100.0 * alone, 100.0 * together)
     shift = (low - marks[index][0]) / float(rate)
-    return [(word, shift + start, shift + stop) for word, start, stop in times[ahead:]]
+    return align.shifted(times, shift, ahead)
 
 
 def _heard_by_sections(place, name: str, label: str, sound, rate: int, windows, settings,
@@ -1555,11 +1562,8 @@ def _heard_by_sections(place, name: str, label: str, sound, rate: int, windows, 
                             else _part_keep(_pair_key(marks, index), together))
         log.info("[yue2_comfy.edit_track] %d of the %d sections of %s heard for their words in "
                  "%.1f s", len(missing), len(marks), label[:8], time.perf_counter() - began)
-    found = []
-    for index, (low, _high, _said, _key) in enumerate(marks):
-        opens = low / float(rate)
-        found.extend((word, opens + start, opens + stop) for word, start, stop in known[index])
-    return found
+    return align.joined(align.shifted(known[index], mark[0] / float(rate))
+                        for index, mark in enumerate(marks))
 
 
 def _after(prior, step, take):
@@ -1625,9 +1629,11 @@ def _take_facts(take, index: int, chosen: int, name: str, rate: int, prior, step
         laid = grid.layout(own.sheet, own.clock, own.frames)
     heard = getattr(take, "heard", None)
     voice = getattr(take, "voice", None)
+    blended = getattr(take, "blended", None) if step.kind == "words" else None
     return {"seed": int(take.seed), "index": index, "kept": index == chosen, "sung": True,
             "voice": None if voice is None else round(voice, 1),
             "voiced": core.voiced(take),
+            "blended": [sample / rate for sample in blended] if blended else None,
             "seconds": round(take.count * FRAME_SECONDS, 3),
             "total": round(int(take.waveform.shape[-1]) / float(rate), 3),
             "peaks": drawn["peaks"], "rms": drawn["rms"], "grid": laid, "lines": lines,
@@ -1659,7 +1665,7 @@ def _was_facts(waveform, rate: int, prior, step, name: str, lines=None, said=Non
     if prior.sheet is not None and prior.clock is not None:
         laid = grid.layout(prior.sheet, prior.clock, prior.frames)
     return {"seed": None, "index": -1, "kept": False, "sung": True,
-            "voice": None, "voiced": False,
+            "voice": None, "voiced": False, "blended": None,
             "seconds": round((step.stop - step.start) * FRAME_SECONDS, 3),
             "total": round(int(waveform.shape[-1]) / float(rate), 3),
             "peaks": drawn["peaks"], "rms": drawn["rms"], "grid": laid, "lines": lines,
@@ -1757,7 +1763,7 @@ def _take_gap(seed: int, index: int) -> dict:
     gives, so the row is an offer, not a loss.
     """
     return {"seed": int(seed), "index": index, "kept": False, "sung": False,
-            "voice": None, "voiced": False, "seconds": None, "total": None, "peaks": [], "rms": [], "grid": None, "lines": None,
+            "voice": None, "voiced": False, "blended": None, "seconds": None, "total": None, "peaks": [], "rms": [], "grid": None, "lines": None,
             "join": None, "natural": None, "heard": None, "said": None, "mumbled": False,
             "ended": False, "flagged": False, "audio": None}
 
@@ -2067,6 +2073,11 @@ class YuE2EditTrack:
                     except ValueError as error:
                         raise _Refused("Edit {}: {}".format(index + 1, error))
                     notices.extend(step.notices)
+                    if edit.smart:
+                        import dataclasses
+
+                        bounds = (step.start * FRAME_SECONDS, step.stop * FRAME_SECONDS)
+                        edit = dataclasses.replace(edit, seconds=bounds)
                     made = track.name(name, history, edit)
                     audio_edit = step.kind in track.AUDIO_EDITS
                     if not audio_edit:
@@ -2087,9 +2098,14 @@ class YuE2EditTrack:
                                        held | set(walked))
                     seeds = (0,) if _one_take(step) else edit.seeds()
                     if asked:
+                        context = ""
+                        if changed:
+                            first, stop = edit.lines
+                            context = chr(10).join(state.lyrics.splitlines()[max(0, first - 1):stop + 1])
                         self._heard(entry, seeds, step, sound, rate, settings, made, released,
                                     Band(progress, hears, closes), notices, listened, asked,
-                                    ears if step.kind in ("retake", "notes", "restyle") else None)
+                                    ears if step.kind in ("retake", "notes", "restyle") else None,
+                                    context)
                     ordered = [entry["takes"].get(seed) for seed in seeds]
                     pick = edit.take if edit.take is not None else core.best(ordered)
                     kept = ordered[pick]
@@ -2220,7 +2236,8 @@ class YuE2EditTrack:
         the model sings that word again and runs into the new line, which is
         what the stand measured as the difference between every word sung and
         a line that starts late. A song this run made go on is timed as
-        ``_went_times`` says.
+        ``_went_times`` says. The caller includes the resolved seconds in
+        the take cache key only. Saved smart edits still name the line.
         """
         from . import devices, download
         from .inpaint import lines
@@ -2245,18 +2262,79 @@ class YuE2EditTrack:
                                    state, settings)
             log.info("[yue2_comfy.edit_track] %d words timed in %.1f s", len(times),
                      time.perf_counter() - began)
+        duration = state.frames * FRAME_SECONDS
+        uncertain = ("{}: Smart Replace could not locate the words reliably. "
+                     "Use 'Undo last edit' to remove the pending change. "
+                     "Select the sung phrase on the waveform without the intro or breaks, "
+                     "then enter the new line again.").format(where)
         if edit.smart:
-            part = lines.replacement(state.lyrics, times, *edit.lines, edit.text)
+            from .inpaint import smart
+
+            part = lines.substitution(state.lyrics, *edit.lines, edit.text)
             if part is not None:
-                start, stop, changed = part
-                if stop <= state.frames * FRAME_SECONDS:
-                    return (round(start / FRAME_SECONDS), round(stop / FRAME_SECONDS)), changed
+                score = smart.guide(state, edit.lines[0], part)
+                cut = lines.timed_part(part, times)
+                if (cut and cut[1] <= duration and smart.agrees(
+                        times, part.offset + part.left, part.offset + part.end, score)):
+                    return (round(cut[0] / FRAME_SECONDS), round(cut[1] / FRAME_SECONDS)), part.new
+                span = smart.window(times, part, score, duration)
+                if span and waveform is not None:
+                    fixed = self._locate(part, score, span, duration, waveform, rate, saved,
+                                         settings, progress, listened)
+                    fixed = smart.before_next_line(fixed, part, times)
+                    if fixed:
+                        return tuple(round(t / FRAME_SECONDS) for t in fixed), part.new
+                raise _Refused(uncertain)
         try:
             start, stop = lines.region(state.lyrics, times, edit.lines[0], edit.lines[1])
+            if edit.smart:
+                rows = lines.placed(state.lyrics, times)
+                a, b = next(((a, b) for n, a, b in rows if n == edit.lines[0]), (0, 0))
+                end = duration if stop is None else stop
+                if not (0 <= start <= a < b <= duration and a - start <= 4
+                        and b - lines.EARLY - 1e-6 <= end <= b + 2 and end - start <= 15):
+                    raise _Refused(uncertain)
         except ValueError as error:
             raise _Refused("{}: {}".format(where, error))
         return (int(round(start / FRAME_SECONDS)),
                 state.frames if stop is None else int(round(stop / FRAME_SECONDS))), ""
+
+    def _locate(self, part, score, span, duration, waveform, rate, saved, settings, progress, listened):
+        """Check the mixed line first. Separate just that phrase if its boundaries still disagree."""
+        from . import devices, download
+        from .asr import runtime
+        from .inpaint import smart
+
+        if progress is not None:
+            progress.text("Checking the word boundaries", force=True)
+        try:
+            folder = download.ensure_aligner(settings, progress)
+            reader = download.aligner_tokenizer(folder, settings, progress)
+        except (FileNotFoundError, download.DownloadError):
+            return None
+        device = devices.resolve(settings["device"])
+        listened.add("aligner")
+
+        def measure(clip, hz, text, key):
+            return runtime.word_times(folder, reader, device, clip, hz, text, key,
+                                      cancelled=interrupted, low_vram=bool(settings.get("low_vram")))
+
+        samples = _plain(waveform)
+        found = smart.locate(samples, rate, 0, span, part, score, duration, measure)
+        if found:
+            return found
+        low = max(0, int((span[0] - .4) * rate))
+        high = min(samples.shape[-1], math.ceil((span[1] + .4) * rate))
+        if high <= low:
+            return None
+        if settings.get("low_vram"):
+            runtime.unload_aligner()
+        if progress is not None:
+            progress.text("Checking the words on isolated vocals", force=True)
+        clip, hz = _voices_of(saved, samples, rate, [(low, high)], settings, None)[0]
+        if clip.dim() != 1:
+            return None
+        return smart.locate(clip, hz, low / rate, span, part, score, duration, measure)
 
     def _words_there(self, place, state, step, sound, rate: int, name: str, history, progress,
                      listened, went=None, settings=None) -> str:
@@ -2293,7 +2371,7 @@ class YuE2EditTrack:
         return lines.within(times, step.start * FRAME_SECONDS, step.stop * FRAME_SECONDS)
 
     def _heard(self, entry, seeds, step, before, rate: int, settings, made: str, release,
-               progress, notices, listened, asked: str, ears=None):
+               progress, notices, listened, asked: str, ears=None, context=""):
         """Every take of an edit heard, and how many of the words ``asked`` for each sings kept on it.
 
         ``asked`` is the new words of a change of words or of a song that goes
@@ -2308,6 +2386,10 @@ class YuE2EditTrack:
         ``release`` does it, and the next edit loads it again -- so a card
         that holds one of them holds the other. The takes stay as they are
         when nothing can hear them, and the join picks.
+
+        Short substitutions need a few words of context for recognition.
+        Keep the narrow clip if the original line or a neighbour contains
+        the requested word, so an unchanged neighbour cannot score it.
 
         ``ears`` is the speech model already on the machine, which is all a
         retake or a change of notes is heard with; new words, changed or
@@ -2328,13 +2410,17 @@ class YuE2EditTrack:
         if folder is None:
             return
         release()
-        opens = step.start * FRAME_SECONDS - HEARD_AROUND
+        around = HEARD_AROUND
+        if (context and (step.stop - step.start) * FRAME_SECONDS < 2.5
+                and not lines.heard(asked, context)[0]):
+            around = 2.5
+        opens = step.start * FRAME_SECONDS - around
         clips = [((made, "was"),
-                  _clip(before, rate, opens, step.stop * FRAME_SECONDS + HEARD_AROUND))]
+                  _clip(before, rate, opens, step.stop * FRAME_SECONDS + around))]
         for take in fresh:
             clips.append(((made, take.seed),
                           _clip(take.waveform, rate, opens,
-                                (step.start + take.count) * FRAME_SECONDS + HEARD_AROUND)))
+                                (step.start + take.count) * FRAME_SECONDS + around)))
         listened.add("speech")
         began = time.perf_counter()
         try:

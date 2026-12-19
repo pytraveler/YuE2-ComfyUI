@@ -7,6 +7,20 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.23.0 - 2026-12-19
+
+- **Smart Replace** checks uncertain word boundaries on short clips and
+  uses the vocal score when it matches the lyrics. If needed, it checks
+  the isolated voice. If it cannot locate the words reliably, it asks for
+  a selection on the waveform before singing. This protects instrumental
+  breaks when the aligner puts several words at the same instant.
+- **Edit Track** highlights the words sung again and the surrounding
+  audio blended into the recording for each take. Times include fractions
+  of a second. Short replacements get more context during speech recognition.
+
+Restart ComfyUI and refresh the browser after updating. Manual selections
+and edits saved without Smart Replace keep their previous behaviour.
+
 ## 0.22.2 - 2026-12-19
 
 - **YuE2 Options** now accepts up to 256 acoustic steps (`ode_steps`), up

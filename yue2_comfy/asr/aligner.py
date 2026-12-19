@@ -33,6 +33,7 @@ import torch
 from torch import nn
 
 from . import network, prompt
+from .align import Times
 
 log = logging.getLogger(__name__)
 
@@ -59,18 +60,6 @@ class Aligner:
         self.tokenizer = tokenizer
         self.stamp = int(stamp)
         self.step_ms = int(step_ms)
-
-
-class Times(list):
-    """``[(word, start, stop)]`` that also says how sure the answer is.
-
-    ``lost`` holds, for each word, how many of its two time stamps came back
-    out of order and were put in place by ``repair``. A stretch whose words
-    are sung in it comes back with few of them lost; one that is given words
-    it does not hold all of comes back with many (``edit_track.PART_UNREAD``).
-    """
-
-    lost = ()
 
 
 def is_loaded() -> bool:

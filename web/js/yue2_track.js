@@ -168,8 +168,8 @@ const WORDS_HEARD =
     + "the last word of the line before, as a singer would.";
 
 const WORDS_SMART =
-    "Smart Replace uses the timing of the changed words. If it cannot isolate them, "
-    + "the whole line is sung again.";
+    "Smart Replace checks where the changed words are sung. If the timing is unclear, "
+    + "select the phrase on the waveform. Inserting or deleting words uses the whole line.";
 
 const WORDS_PICKED =
     "The stretch selected on the track is what is sung again, and these are the words it sings.";
@@ -800,7 +800,7 @@ function voiceFacts(take) {
 
 function wasFacts(was, kind) {
     const parts = [kind === "break" ? "the song without the break" : "the "
-        + roll.clock(was.seconds || 0)
+        + (kind === "words" ? (was.seconds || 0).toFixed(2) + " s" : roll.clock(was.seconds || 0))
         + (kind === "words" ? " the new words replaced"
             : kind === "notes" ? " the new notes replaced"
                 : kind === "extend" ? " of ending the new part replaced"
@@ -1405,6 +1405,12 @@ class TrackWindow {
                     + roll.clock(made[1]) + ", the bar before each seam sung again. Listen to the "
                     + "takes, or keep another one.";
             }
+            const blended = this.shownTake()?.blended;
+            if (this.payload.kind === "words" && Array.isArray(blended)) {
+                return "New words at " + list.spanText(...made, true)
+                    + ". The lighter edges show the crossfade and surrounding audio, "
+                    + list.spanText(...blended, true) + ".";
+            }
             return (this.payload.kind === "words" ? "The new words are in the song, at "
                 : this.payload.kind === "notes" ? "The new notes are in the song, at "
                 : "The retake is in the song, at ") + list.spanText(made[0], made[1])
@@ -1979,7 +1985,7 @@ class TrackWindow {
         const head = element("div", "yue2-t-takehead");
         const where = !this.payload.at ? ""
             : going || playing ? roll.clock(this.payload.at[0])
-                : list.spanText(this.payload.at[0], this.payload.at[1]);
+                : list.spanText(this.payload.at[0], this.payload.at[1], words);
         head.appendChild(element("span", "", (going ? "Takes of the song going on from "
             : playing ? "Takes of the break at "
             : words ? "Takes of the new words at "
@@ -3333,6 +3339,20 @@ class TrackWindow {
         const swapped = this.look.swapped;
         const fill = stale ? SKIN.stale : (swapped ? SKIN.swapped : SKIN.made);
         const edge = stale ? SKIN.staleEdge : (swapped ? SKIN.swappedEdge : SKIN.madeEdge);
+        const blended = this.payload.kind === "words" && this.shownTake()?.blended;
+        if (Array.isArray(blended) && blended.length === 2) {
+            const left = this.xOf(blended[0]);
+            const right = this.xOf(blended[1]);
+            c.save();
+            c.globalAlpha *= 0.55;
+            c.fillStyle = fill;
+            c.fillRect(left, top, Math.max(0, x0 - left), tall);
+            c.fillRect(x1, top, Math.max(0, right - x1), tall);
+            c.fillStyle = edge;
+            c.fillRect(Math.round(left), top, 1, tall);
+            c.fillRect(Math.round(right), top, 1, tall);
+            c.restore();
+        }
         if (x1 > x0) {
             c.fillStyle = fill;
             c.fillRect(x0, top, x1 - x0, tall);
@@ -4002,7 +4022,9 @@ class TrackWindow {
                 + (mine ? " Nothing is sung: drop the edit with the button below, or pick a take "
                     + "again." : " " + OTHER_LIST));
         } else {
-            this.setStatus("Take " + (index + 1) + " is on the track."
+            this.setStatus(this.payload.kind === "words" && this.shownTake()?.blended && mine
+                ? this.saidAboutTheRun()
+                : "Take " + (index + 1) + " is on the track."
                 + (mine ? " Nothing is sung again for it: keep it with the button below, and the "
                     + "song this node hands on is built on it." : " " + OTHER_LIST));
         }

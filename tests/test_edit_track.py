@@ -2761,3 +2761,49 @@ def test_a_restyle_measures_the_song_it_sang_by_its_voice_on_the_bars_it_reached
     assert found == [("separator.ckpt", RATE), (6, "voice")]
     assert made.offset == 0.7 and made.starts == grid.starts_of(notation.read(RAP)), (
         "measured on six bars, it carries the whole score's")
+
+
+def test_smart_replace_remembers_repaired_timestamps_on_disk(tmp_path, monkeypatch):
+    from yue2_comfy.asr import align
+
+    monkeypatch.setattr(songs, "_store", songs.Store(str(tmp_path)))
+    key = "{:064x}".format(5)
+    times = align.Times([("one", 0, .4), ("two", .5, .9)])
+    times.lost = (0, 1)
+    edit_track._times_keep(key, "one two", times, sections=True)
+    found = edit_track._times_read(key, "one two", sections=True)
+    assert found == times and found.lost == (0, 1)
+    assert align.shifted(found, 4, 1).lost == (1,)
+    assert align.joined([[("zero", 0, 1)], found]).lost == (0, 0, 1)
+
+
+def test_short_substitution_only_widens_the_listening_window(stand, monkeypatch):
+    from yue2_comfy import download
+
+    lined(monkeypatch, gap=.44)
+    monkeypatch.setattr(download, "ensure_aligner", lambda *args: "aligner")
+    monkeypatch.setattr(download, "aligner_tokenizer", lambda *args: "tokenizer")
+    seen = []
+    hearing(monkeypatch, {"was": "one two three", 40: "one two ten", 41: "one two three"}, seen)
+    drawn = payload(run(stand, '[{"op":"words","lines":[3,4],"smart":true,'
+                               '"text":"one two ten","seed":40,"takes":2}]'))
+    assert drawn["asked"] == "ten"
+    assert drawn["at"][1] - drawn["at"][0] < 2.5
+    assert seen[0][1][1:] == pytest.approx((drawn["at"][0] - 2.5, drawn["at"][1] + 2.5))
+    assert drawn["takes"][0]["heard"] == [1, 1]
+
+
+def test_neighbour_cannot_win_a_smart_take_from_a_wider_clip(stand, monkeypatch):
+    from yue2_comfy import download
+
+    lined(monkeypatch, gap=.44)
+    monkeypatch.setattr(download, "ensure_aligner", lambda *args: "aligner")
+    monkeypatch.setattr(download, "aligner_tokenizer", lambda *args: "tokenizer")
+    seen = []
+    hearing(monkeypatch, {"was": "three", 40: "four", 41: "three"}, seen)
+    drawn = payload(run(stand, '[{"op":"words","lines":[3,4],"smart":true,'
+                               '"text":"one two four","seed":40,"takes":2}]'))
+    assert seen[0][1][1:] == pytest.approx((drawn["at"][0] - edit_track.HEARD_AROUND,
+                                            drawn["at"][1] + edit_track.HEARD_AROUND))
+    edit, = json.loads(drawn["edits"])
+    assert edit["smart"] and "seconds" not in edit

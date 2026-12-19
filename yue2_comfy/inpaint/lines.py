@@ -54,8 +54,10 @@ wherever the edit list runs, with no model and no torch.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from .. import phrasing, underlay
+from ..asr import align
 from ..asr.align import normal, words_of
 from . import ops
 
@@ -224,14 +226,20 @@ def region(lyrics: str, times, first: int, stop: int):
     return start, max(start, closing - EARLY)
 
 
-def replacement(lyrics: str, times, first: int, stop: int, text: str):
-    """Seconds and words to check for a partial rewrite, or None to sing the whole line.
+@dataclass(frozen=True)
+class Substitution:
+    """One line's old words, their offset in the song and the changed range within them."""
 
-    Keep the common prefix and suffix in the recording. Only a substitution
-    has both old words to time and new words to listen for. The model gets
-    200 ms to run in and up to 480 ms for the release, stopping a clock step
-    before the next word. A long pause or an outro stays outside the edit.
-    """
+    words: list
+    offset: int
+    left: int
+    end: int
+    new: str
+    total: int
+
+
+def substitution(lyrics: str, first: int, stop: int, text: str):
+    """Distinguish a substitution with missing times from an intentional whole-line edit."""
     if stop != first + 1 or len(text.strip().splitlines()) != 1:
         return None
     rows = sung_lines(lyrics)
@@ -253,28 +261,53 @@ def replacement(lyrics: str, times, first: int, stop: int, text: str):
         other -= 1
     if left == end or left == other or (left == 0 and end == len(old)):
         return None
-    if len(times) != sum(len(words) for _, words in rows):
+    return Substitution(old, offset, left, end, " ".join(new[left:other]),
+                        sum(len(words) for _, words in rows))
+
+
+def replacement(lyrics: str, times, first: int, stop: int, text: str):
+    """The timed substitution, or None when the words or their timing need another decision."""
+    part = substitution(lyrics, first, stop, text)
+    return timed_part(part, times) if part is not None else None
+
+
+def timed_part(part, times, local=False):
+    """Keep 200 ms of lead and at most 480 ms of release, clear of the next word.
+
+    A long held vowel can be real. Verify it locally before trusting a single
+    word over four seconds, a gap over 1.5 s or a phrase over 15 s. Never
+    turn a repaired or collapsed timestamp into a confident word boundary.
+    """
+    if len(times) != (len(part.words) if local else part.total):
         return None
-    start, limit = offset + left, offset + end
+    offset = 0 if local else part.offset
+    start, limit = offset + part.left, offset + part.end
+    if any(getattr(times, "lost", ())[start:limit + 1]):
+        return None
     changed = times[start:limit]
     previous = None
-    for word, (heard_word, on, off) in zip(before[left:end], changed):
-        if (normal(heard_word) != word or not math.isfinite(on) or not math.isfinite(off)
-                or not 0 <= on < off or (previous is not None and on < previous)):
+    for word, (heard, on, off) in zip(part.words[part.left:part.end], changed):
+        if (normal(heard) != normal(word) or not math.isfinite(on) or not math.isfinite(off)
+                or not 0 <= on < off or off - on > 4
+                or (previous is not None and not 0 <= on - previous <= 1.5)):
             return None
         previous = off
     opening = max(0.0, changed[0][1] - 0.20)
     closing = changed[-1][2] + 0.48
-    if start and times[start - 1][2] > changed[0][1]:
-        return None
+    if start:
+        prior = times[start - 1][2]
+        if not math.isfinite(prior) or not 0 <= prior <= changed[0][1]:
+            return None
     if limit < len(times):
-        following = times[limit][1]
-        if not math.isfinite(following) or following < changed[-1][2]:
+        word, following, until = times[limit]
+        if (not math.isfinite(following) or not math.isfinite(until)
+                or not changed[-1][2] <= following < until
+                or (part.end < len(part.words) and normal(word) != normal(part.words[part.end]))):
             return None
         closing = min(closing, following - EARLY)
-    if closing - opening < 0.40:
+    if not 0.40 <= closing - opening <= 15:
         return None
-    return opening, closing, " ".join(new[left:other])
+    return opening, closing, part.new
 
 
 def carried(spans, first: int, stop: int, lyrics: str, count: int) -> list:
@@ -329,8 +362,7 @@ def went_on(times, added, since: float) -> list:
     ``added`` is the aligner's answer for the new lines alone, heard on the
     sound from ``since`` seconds, so each of its times moves by that much.
     """
-    return [tuple(time) for time in times] + [
-        (word, since + float(start), since + float(stop)) for word, start, stop in added]
+    return align.joined([align.shifted(times), align.shifted(added, since)])
 
 
 def carried_along(times, before: str, pieces, text: str):
@@ -361,13 +393,15 @@ def carried_along(times, before: str, pieces, text: str):
             if low <= middle < high:
                 moved = [(word, opening + min(max(begin, low), high) - low,
                           opening + min(max(end, low), high) - low) for word, begin, end in chunk]
+                moved = align.Times(moved)
+                moved.lost = getattr(times, "lost", ())[at - len(row):at]
                 placed.append((opening + middle - low, moved))
                 break
             opening += high - low
         else:
             return None
     placed.sort(key=lambda line: line[0])
-    found = [word for _middle, moved in placed for word in moved]
+    found = align.joined(moved for _middle, moved in placed)
     wanted = [normal(word) for line in str(text or "").splitlines() for word in line.split()]
     if [normal(word) for word, _start, _stop in found] != wanted:
         return None
@@ -393,7 +427,9 @@ def stretched(times, sung):
 
     if not sung:
         return times
-    return [(word, moved(float(begin)), moved(float(end))) for word, begin, end in times]
+    found = align.Times((word, moved(float(begin)), moved(float(end))) for word, begin, end in times)
+    found.lost = getattr(times, "lost", ())
+    return found
 
 
 def within(times, start: float, stop: float) -> str:

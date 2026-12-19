@@ -171,6 +171,7 @@ class Take:
     sung: tuple = ()
     voice: float | None = None
     laid: object = None
+    blended: tuple | None = None
 
 
 VOICE_LEFT = -20.0
@@ -767,6 +768,7 @@ def splice(models, old, latents, region, count: int, progress=None, band=None, c
         a, b = right
         result[:, a:b] = window[:, a - begin:b - begin] * (1 - ramp) + old[:, a + shift:b + shift] * ramp
         result[:, b:] = old[:, b + shift:]
+    timing["blended"] = (left[0] if left else 0, right[1] if right else samples)
     return result.unsqueeze(0), timing
 
 
@@ -990,7 +992,7 @@ def retakes(models, song, waveform, region, seeds, settings, progress=None, canc
                  else "{:.3f}".format(scores[chosen]), sum(timing.values()))
         takes.append(Take(seed=seed, waveform=sound, song=edited, count=chosen,
                           join=scores.get(chosen), joins=scores, ended=ended, timing=timing,
-                          natural=own))
+                          natural=own, blended=_spent["blended"]))
     return takes
 
 

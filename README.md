@@ -1660,9 +1660,9 @@ when this node is not on the graph at all.
 - `download`, `quantization` -- where the weights come from when they are not
   on the machine yet, and which build to fetch. See
   [Where the weights go](#where-the-weights-go).
-- `ode_steps` -- solver steps for the acoustic stage. `32` is what the model
-  was released with. Fewer is faster and thinner; more costs time and changes
-  the result rather than clearly improving it.
+- `ode_steps` -- solver steps for the acoustic stage, from `8` to `256`.
+  The default is `32`. More steps take longer and can change the sound.
+  Higher values do not guarantee better quality.
 - Sampling for both stages: temperature, top-p, top-k, repetition penalty.
 - `offload` -- how much of the model the card holds at once. YuE2 has one set
   of weights for the score and the performance and another for the audio, and
@@ -1749,6 +1749,11 @@ under `YuE2/Advanced` for separate `lyrics`, `seed` (INT), `style`, `model_name`
 `steps` (INT) and readable `text` outputs. Absolute model paths are omitted.
 Old latent data without a recorded seed exports `null`; the field extractor
 requires a known seed. Decoding again keeps the original singing parameters.
+
+Check `truncated.abc` for the score and `truncated.semantic` for the song.
+A value of `true` means that stage ran out of tokens before the model
+signalled the end. If the song was cut short, check `max_seconds` in
+**YuE2 Options**. Older results may omit `truncated`.
 
 ### Staged nodes
 

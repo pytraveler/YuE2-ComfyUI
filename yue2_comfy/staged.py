@@ -369,6 +369,8 @@ class YuE2Plan:
 
         log.info("[yue2_comfy] score of %d tokens in %.1f s | seed %s",
                  len(ids), timing.get("abc", {}).get("seconds", 0.0), seed)
+        if timing.get("abc", {}).get("truncated"):
+            announce(unique_id, [("warn", generate.SCORE_LIMIT)])
         progress.finish("{} tokens of score".format(len(ids)))
         return {"ui": {SCORE_UI: [score],
                        WORDS_UI: [edits.mark(style, lyrics, settings["cot"])],
@@ -421,6 +423,9 @@ class YuE2PlanBatch:
 
         log.info("[yue2_comfy] %d scores from seeds %s..%s", len(plans),
                  plans[0]["seed"], plans[-1]["seed"])
+        limited = [str(plan["seed"]) for plan in plans if plan["timing"].get("abc", {}).get("truncated")]
+        if limited:
+            announce(unique_id, [("warn", generate.SCORE_LIMIT + " Check seeds " + ", ".join(limited) + ".")])
         progress.finish("{} scores".format(len(plans)))
         return (plans, _labelled(plans))
 
@@ -527,6 +532,7 @@ class YuE2RenderPlan:
         if given and not problem and settings["cot"] == "melody" and edits.chorded(given):
             announce(unique_id, [("warn", edits.CHORDED)])
         ids, score = _chosen(plan, "" if problem else score_abc)
+        original = ids is not None
         tune_seconds = None
         if ids is None and score:
             laid = phrasing.lay(score, plan["lyrics"])
@@ -569,9 +575,15 @@ class YuE2RenderPlan:
                  "moved" if semitones else "given" if ids is None else "written",
                  plan["seed"], " | " + engine if engine else "")
         log.info("[yue2_comfy] %s", stage_times(timing, time.perf_counter() - began))
+        if original and "abc" in plan.get("timing", {}):
+            timing["abc"] = plan["timing"]["abc"]
+        short = generate.ended_early(score, timing["seconds_of_audio"],
+                                     timing.get("semantic", {}).get("truncated", False))
+        if short:
+            announce(unique_id, [("warn", short)])
         progress.finish("{:.0f} seconds of audio".format(timing["seconds_of_audio"]))
         return (audio, _latents(plan, settings, score, latents, timing, performance),
-                generation_info.encode(plan["style"], plan["lyrics"], plan["seed"], settings, score))
+                generation_info.encode(plan["style"], plan["lyrics"], plan["seed"], settings, score, timing))
 
 
 class YuE2DecodeLatents:
@@ -641,7 +653,8 @@ class YuE2DecodeLatents:
                  timing["seconds_of_audio"], settings["vae"])
         progress.finish("{:.0f} seconds of audio".format(timing["seconds_of_audio"]))
         return (audio, generation_info.encode(latents.get("style"), latents.get("lyrics"),
-                                              latents.get("seed"), sung, latents.get("score")))
+                                              latents.get("seed"), sung, latents.get("score"),
+                                              latents.get("timing")))
 
 
 STAGED_CLASSES = {

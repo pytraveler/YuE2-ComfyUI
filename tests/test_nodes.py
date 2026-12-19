@@ -1,6 +1,7 @@
 """Node contract checks that run without ComfyUI."""
 
 import contextlib
+import json
 
 import pytest
 
@@ -95,6 +96,13 @@ def test_new_widgets_go_last_so_saved_options_keep_their_places():
     spec = nodes.YuE2Options.INPUT_TYPES()
     assert list(spec["optional"])[-5:] == ["offload", "transpose", "vocals_only",
                                            "low_vram", "checkpoint"]
+
+
+def test_acoustic_steps_allow_longer_runs_with_the_original_default():
+    kind, limits = options_widgets()["ode_steps"]
+    assert kind == "INT"
+    assert (limits["min"], limits["default"], limits["max"]) == (8, 32, 256)
+    assert nodes.YuE2Options().build(ode_steps=256)[0]["ode_steps"] == 256
 
 
 def test_transpose_reaches_an_octave_either_way_and_starts_at_zero():
@@ -211,7 +219,7 @@ EDITED = "X:1\nK:C\n\"Am\"EFGA|"
 MELODY_ONLY = "X:1\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nK:C\nV: Vocal\nEFGA|"
 
 
-def stub_run(monkeypatch, performance=None):
+def stub_run(monkeypatch, performance=None, truncated=False):
     """The song node with its pipeline replaced; returns what reached the pipeline and the notices."""
     calls = []
     said = []
@@ -225,8 +233,10 @@ def stub_run(monkeypatch, performance=None):
         calls.append({"edited": edited, "cot": settings["cot"]})
         if tune_seconds is not None:
             calls[-1]["tune_seconds"] = tune_seconds
-        sung = edited or WRITTEN
-        return "waveform", sung, "" if edited else WRITTEN, fake_timing(3.0), performance
+        written = "" if edited or settings["cot"] == "off" else WRITTEN
+        timing = fake_timing(3.0)
+        timing["semantic"]["truncated"] = truncated
+        return "waveform", edited or written, written, timing, performance
 
     from yue2_comfy import generate
 
@@ -241,6 +251,16 @@ def sing_with(score_abc, lyrics="words", options=None):
     return nodes.YuE2GenerateSong().generate(style="a style", lyrics=lyrics, seed=4,
                                              options=options, score_abc=score_abc,
                                              unique_id="3")
+
+
+@pytest.mark.parametrize("truncated", [True, False])
+def test_song_without_a_score_reports_only_actual_token_limits(monkeypatch, truncated):
+    _, said = stub_run(monkeypatch, truncated=truncated)
+    _, _, info = sing_with("", options={"cot": "off", "max_seconds": 3.0})["result"]
+    assert json.loads(info)["truncated"] == {"abc": False, "semantic": truncated}
+    assert bool(said) == truncated
+    if truncated:
+        assert "max_seconds" in said[0][0][1]
 
 
 def test_the_song_node_remembers_the_song_it_sang(monkeypatch):

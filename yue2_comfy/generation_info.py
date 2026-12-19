@@ -8,7 +8,7 @@ from . import checkpoints
 from .constants import ADVANCED_CATEGORY, normalize_seed
 
 
-def encode(style, lyrics, seed, settings, score="") -> str:
+def encode(style, lyrics, seed, settings, score="", timing=None) -> str:
     """Capture the values used by this result, without local absolute model paths."""
     public = {key: value for key, value in settings.items()
               if key not in (checkpoints.SOURCE, "loras") and not key.startswith("_")}
@@ -20,6 +20,9 @@ def encode(style, lyrics, seed, settings, score="") -> str:
             "steps": int(settings["ode_steps"]), "settings": public, "score_abc": score or ""}
     if source.get("title"):
         data["model_title"] = source["title"]
+    if timing and "truncated" in timing.get("semantic", {}):
+        data["truncated"] = {"abc": timing.get("abc", {}).get("truncated", False),
+                             "semantic": timing["semantic"]["truncated"]}
     return json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
 
 

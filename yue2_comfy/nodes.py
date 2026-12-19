@@ -185,9 +185,8 @@ QUANTIZATION_TOOLTIP = (
 )
 
 ODE_TOOLTIP = (
-    "Solver steps for the acoustic stage. 32 is what the model was released with.\n\n"
-    "Fewer is faster and thinner; more costs time and changes the result rather than "
-    "clearly improving it."
+    "Solver steps for the acoustic stage (8 to 256). The default is 32.\n\n"
+    "More steps take longer and can change the sound. Higher values do not guarantee better quality."
 )
 
 
@@ -282,7 +281,7 @@ class YuE2Options:
                 "quantization": (list(QUANTIZATION_CHOICES),
                                  {"default": d["quantization"],
                                   "tooltip": QUANTIZATION_TOOLTIP}),
-                "ode_steps": ("INT", {"default": d["ode_steps"], "min": 8, "max": 64,
+                "ode_steps": ("INT", {"default": d["ode_steps"], "min": 8, "max": 256,
                                       "tooltip": ODE_TOOLTIP}),
                 "abc_temperature": ("FLOAT", {"default": d["abc_temperature"], "min": 0.0,
                                               "max": 5.0, "step": 0.01,
@@ -479,8 +478,10 @@ class YuE2GenerateSong:
         log.info("[yue2_comfy] %.1f s of audio in %.1f s | %s | seed %s",
                  timing["seconds_of_audio"], timing["total_seconds"], engine_line(timing), seed)
         log.info("[yue2_comfy] %s", stage_times(timing, time.perf_counter() - began))
+        if timing.get("abc", {}).get("truncated"):
+            announce(unique_id, [("warn", generate.SCORE_LIMIT)])
         short = generate.ended_early(score, timing["seconds_of_audio"],
-                                     generate.song_ceiling(settings["max_seconds"], lyrics, tune_seconds))
+                                     timing.get("semantic", {}).get("truncated", False))
         if short:
             announce(unique_id, [("warn", short)])
         progress.finish("{:.0f} seconds of {}".format(timing["seconds_of_audio"], "vocals" if voice else "audio"))
@@ -489,7 +490,7 @@ class YuE2GenerateSong:
         if edited is None:
             ui[edits.SCORE_UI] = [written]
         return {"ui": ui, "result": (audio, score,
-                generation_info.encode(style, lyrics, seed, settings, score))}
+                generation_info.encode(style, lyrics, seed, settings, score, timing))}
 
 
 class YuE2WriteSong:

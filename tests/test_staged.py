@@ -72,7 +72,7 @@ def stub_score(monkeypatch, score=SCORE, ids=IDS):
     return calls
 
 
-def stub_singing(monkeypatch, seconds=42.0, performance=None):
+def stub_singing(monkeypatch, seconds=42.0, performance=None, truncated=False):
     """Replace stages two to four and hand back every call they were asked to make."""
     calls = []
 
@@ -81,7 +81,7 @@ def stub_singing(monkeypatch, seconds=42.0, performance=None):
         calls.append({"ids": None if abc_ids is None else list(abc_ids), "abc": abc,
                       "seed": seed, "settings": dict(settings), "stages": stages,
                       "tune_seconds": tune_seconds})
-        return FakeLatents(), {"semantic": {}, "acoustic": {}}, performance
+        return FakeLatents(), {"semantic": {"truncated": truncated}, "acoustic": {}}, performance
 
     def decode(models, latents, progress=None, cancelled=None, stages=None):
         calls.append({"decode": latents, "stages": stages})
@@ -285,6 +285,36 @@ def test_the_render_node_returns_audio_and_latents_on_the_cpu(monkeypatch):
     assert latents["seed"] == 5
 
 
+@pytest.mark.parametrize("edit", ["", "X:1\nK:G"])
+def test_limit_flags_follow_the_score_used_and_survive_another_decode(monkeypatch, edit):
+    stub_singing(monkeypatch, truncated=True)
+    said = []
+    monkeypatch.setattr(staged, "announce", lambda node, findings: said.extend(findings))
+    plan = plain_plan()
+    plan["timing"] = {"abc": {"truncated": True}}
+    _, latents, info = staged.YuE2RenderPlan().render(plan, score_abc=edit)
+    expected = {"abc": not edit, "semantic": True}
+    assert json.loads(info)["truncated"] == expected
+    _, decoded = staged.YuE2DecodeLatents().decode(latents)
+    assert json.loads(decoded)["truncated"] == expected
+    assert sum("max_seconds" in message for level, message in said if level == "warn") == 1
+
+
+def test_plan_limit_notices_identify_only_the_affected_seeds(monkeypatch):
+    monkeypatch.setattr(staged, "session", fake_session)
+    said = []
+    monkeypatch.setattr(staged, "announce", lambda node, findings: said.extend(findings))
+
+    def score(models, style, lyrics, seed, *args, **kwargs):
+        return SCORE, IDS, {"abc": {"truncated": seed == 51}}
+
+    monkeypatch.setattr(generate, "write_score", score)
+    staged.YuE2Plan().plan("style", "words", 51)
+    staged.YuE2PlanBatch().batch("style", "words", 50, 3)
+    assert said[0] == ("warn", generate.SCORE_LIMIT)
+    assert "51" in said[1][1] and "50" not in said[1][1] and "52" not in said[1][1]
+
+
 def test_the_render_node_remembers_the_song_it_sang(monkeypatch):
     """The song goes to the song memory, and what it was sung from rides on the latents.
 
@@ -331,6 +361,7 @@ def test_decode_info_keeps_the_performances_steps_and_sampling(monkeypatch):
     audio, info = staged.YuE2DecodeLatents().decode(
         carried, options=dict(constants.DEFAULT_OPTIONS, ode_steps=64, vae="legacy"))
     data = json.loads(info)
+    assert "truncated" not in data
     assert (data["seed"], data["steps"], data["model_name"]) == (42, 16, "fine.safetensors")
     assert data["settings"]["temperature"] == 0.8
     assert data["settings"]["vae"] == "legacy"
@@ -688,19 +719,20 @@ def test_a_style_beside_a_score_the_roll_cannot_read_says_nothing():
 
 
 def test_a_song_much_shorter_than_its_score_says_so():
-    assert generate.ended_early(REAL, 5.34, 360) == ""
-    said = generate.ended_early(REAL, 2.0, 360)
+    assert generate.ended_early(REAL, 5.34, False) == ""
+    said = generate.ended_early(REAL, 2.0, False)
     assert "0:02" in said and "0:05" in said
     assert "stopped there by itself" in said
 
 
 def test_a_song_stopped_by_the_length_limit_blames_the_limit_and_not_the_model():
-    said = generate.ended_early(REAL, 2.0, 2.0)
+    said = generate.ended_early(REAL, 2.0 - 64 / 48000, True)
+    assert "0:02" in said
     assert "length limit" in said and "max_seconds" in said
 
 
 def test_a_score_nothing_can_read_ends_no_song_early():
-    assert generate.ended_early("X:1\nK:C\nCDEF|\n", 1.0, 360) == ""
+    assert generate.ended_early("X:1\nK:C\nCDEF|\n", 1.0, False) == ""
 
 
 def test_the_log_names_the_backend_the_performance_ran_on():

@@ -187,6 +187,7 @@ def write_score(models, style, lyrics, seed, settings, progress=None,
                 on_token=_counter(progress, band, sampling.max_tokens))
 
         ids, spent, truncated = placement.guarded(models, "the score", score)
+    spent["truncated"] = truncated
     if truncated:
         log.warning("[yue2_comfy.generate] the score hit its token budget")
     return models.tokenizer.decode(ids), list(ids), {"abc": spent}
@@ -209,10 +210,9 @@ ENDED_EARLY = (
     "much longer than three minutes, are the two ways this usually starts."
 )
 
-ENDED_AT_LIMIT = (
-    "The song ended after {sung} at its length limit, and the score runs to {written}: the "
-    "sections after that were not sung. Raise 'max_seconds' in YuE2 Options if the whole score "
-    "should be heard."
+SCORE_LIMIT = (
+    "The score reached its token limit before the model finished writing it. "
+    "Check the last bars or try shorter lyrics."
 )
 
 SANG_ENOUGH = 0.9
@@ -243,19 +243,22 @@ def tempo_clash(style: str, abc: str) -> str:
     return TEMPO_CLASH.format(asked=one, written=other, how="slower" if one < other else "faster")
 
 
-def ended_early(abc: str, seconds: float, ceiling: float) -> str:
-    """What to say when the song is much shorter than the score it was sung from."""
+def ended_early(abc: str, seconds: float, truncated: bool) -> str:
+    """The sampler knows if the song ran out of tokens, even without a score."""
     from . import notation
     from .progress import format_duration
 
+    if truncated:
+        return ("The song reached its length limit at " + format_duration(round(seconds))
+                + " before the model finished. Check 'max_seconds' in YuE2 Options "
+                "or try shorter lyrics.")
     try:
         written = float(notation.read(abc)["seconds"])
     except (ValueError, KeyError, IndexError):
         return ""
     if not written or seconds >= SANG_ENOUGH * written:
         return ""
-    words = ENDED_AT_LIMIT if ceiling and seconds >= 0.95 * ceiling else ENDED_EARLY
-    return words.format(sung=format_duration(seconds), written=format_duration(written))
+    return ENDED_EARLY.format(sung=format_duration(seconds), written=format_duration(written))
 
 
 def song_ceiling(max_seconds, lyrics: str, tune_seconds=None) -> float:
@@ -366,6 +369,7 @@ def sing(models, style, lyrics, seed, settings, abc_ids=None, abc="",
 
         semantic_ids, timing["semantic"], truncated = placement.guarded(
             models, "the performance", perform)
+        timing["semantic"]["truncated"] = truncated
         if truncated:
             log.info("[yue2_comfy.generate] the song ran to the full length budget")
 

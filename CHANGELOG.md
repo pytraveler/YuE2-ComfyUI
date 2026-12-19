@@ -7,6 +7,15 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.22.2 - 2026-12-19
+
+- **YuE2 Options** now accepts up to 256 acoustic steps (`ode_steps`), up
+  from 64. The default stays at 32. Existing workflows keep their settings.
+  More steps take longer and can change the sound without improving quality.
+- The nodes now warn when the score or song reaches its token limit, even
+  when generating without a score. The `generation_info` JSON records each
+  limit separately in `truncated.abc` and `truncated.semantic`.
+
 ## 0.22.1 - 2026-12-17
 
 - **Apply & Run** in Edit Track closes the editor and runs the full workflow

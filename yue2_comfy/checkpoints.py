@@ -8,12 +8,14 @@ file cannot quietly turn a plan or a retake into another model's performance.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 
 from . import discovery, paths
 
 SOURCE = "checkpoint_source"
 KINDS = ("lm", "repack", "repack_int8")
+log = logging.getLogger(__name__)
 
 
 def roots() -> list:
@@ -88,18 +90,46 @@ def _source_stamp(key, path, variant):
     return stamp if stamp and None not in stamp else None
 
 
-def _ftw_title(path):
+def _ftw_title(meta):
     """Only expose known public FTW titles, never arbitrary local metadata."""
-    from .loader import read_header
-
-    try:
-        meta = read_header(path).get("__metadata__")
-    except (OSError, ValueError):
-        return ""
     title = meta.get("modelspec.title") if isinstance(meta, dict) else None
     if title == "YuE2-RS-FTW-4.6B":
         return title + " v1"
     return title if title == "YuE2-RS-FTW-4.6B v2" else ""
+
+
+def _details(files) -> dict:
+    """Describe the actual file before loading it, even when its name or the options disagree."""
+    from . import repack
+    from .loader import read_header
+
+    try:
+        header = read_header(files.repack or files.lm)
+    except (OSError, ValueError):
+        return {}
+    details = {}
+    meta = header.get("__metadata__")
+    title = _ftw_title(meta)
+    if title:
+        details["title"] = title
+    if files.repack:
+        prefix = repack.AR_PREFIX
+        try:
+            details["layers"] = repack.layer_count(header)
+        except (ValueError, AttributeError):
+            pass
+    else:
+        prefix = "model."
+        layers = {key.split(".")[2] for key in header if key.startswith("model.layers.")}
+        if layers and layers == {str(number) for number in range(len(layers))}:
+            details["layers"] = len(layers)
+    tensor = header.get(prefix + "layers.0.mlp.down_proj.weight")
+    dtype = tensor.get("dtype") if isinstance(tensor, dict) else None
+    if files.repack and any(key.endswith(repack.QUANT_SUFFIX) for key in header):
+        details["weight_format"] = "INT8"
+    elif dtype in ("BF16", "F16", "F32"):
+        details["weight_format"] = dtype
+    return details
 
 
 def remember(settings: dict, files) -> None:
@@ -113,11 +143,13 @@ def remember(settings: dict, files) -> None:
         "stamps": {key: _source_stamp(key, path, variant) for key, path in source.items() if path},
         "name": os.path.basename(main),
         "vae_variant": variant,
+        **_details(files),
     }
-    if files.repack:
-        title = _ftw_title(main)
-        if title:
-            settings[SOURCE]["title"] = title
+    info = settings[SOURCE]
+    log.info("[yue2_comfy] checkpoint %s%s | %s layers | file %s | VAE %s | low_vram %s",
+             info["name"], " (" + info["title"] + ")" if info.get("title") else "",
+             info.get("layers", "unknown"), info.get("weight_format", "unknown"), variant,
+             "on" if settings.get("low_vram") else "off")
 
 
 def pinned(settings: dict):

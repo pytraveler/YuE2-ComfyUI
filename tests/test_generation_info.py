@@ -46,3 +46,42 @@ def test_ftw_title_survives_without_changing_the_filename(tmp_path, title, expec
     values = generation_info.YuE2GenerationInfo().extract(text)
     assert values[3] == path.name
     assert expected in values[5]
+
+
+@pytest.mark.parametrize("native,layers,fmt", [(True, 28, "BF16"), (False, 28, "BF16"), (False, 38, "INT8")])
+def test_diagnostics_describe_the_file_independently_of_picker_and_low_vram(
+        tmp_path, caplog, native, layers, fmt):
+    from yue2_comfy import discovery, repack
+
+    prefixes = ("model.",) if native else (repack.AR_PREFIX, repack.NAR_LAYER_PREFIX)
+    header = {prefix + "layers.{}.mlp.down_proj.weight".format(i): {"dtype": "BF16"}
+              for prefix in prefixes for i in range(layers)}
+    if fmt == "INT8":
+        header[repack.AR_PREFIX + "layers.0.mlp.down_proj.comfy_quant"] = {}
+        header["__metadata__"] = {"modelspec.title": "YuE2-RS-FTW-4.6B v2"}
+    path = tmp_path / "renamed.safetensors"
+    body = json.dumps(header).encode()
+    path.write_bytes(len(body).to_bytes(8, "little") + body)
+    files = discovery.Files(lm=str(path)) if native else discovery.Files(repack=str(path))
+    settings = dict(constants.DEFAULT_OPTIONS, vae="rs_256_v1", low_vram=fmt != "INT8")
+    with caplog.at_level("INFO"):
+        checkpoints.remember(settings, files)
+    assert "{} layers | file {} | VAE rs_256_v1".format(layers, fmt) in caplog.text
+    assert path.name in caplog.text
+    text = generation_info.encode("jazz", "words", 9, settings)
+    assert str(tmp_path.name) not in text
+    data = json.loads(text)
+    assert data["pack_version"] == constants.PACK_VERSION
+    assert data["model_layers"] == layers and data["weight_format"] == fmt
+    assert data["vae"] == "rs_256_v1"
+    report = generation_info.YuE2GenerationInfo().extract(text)[5]
+    assert fmt in report and "Layers: {}".format(layers) in report
+    assert "VAE: rs_256_v1" in report and constants.PACK_VERSION in report
+    if fmt == "INT8":
+        assert header["__metadata__"]["modelspec.title"] in caplog.text
+
+
+def test_older_json_has_no_guessed_release_or_file_details():
+    old = {"format_version": 1, "model_name": "song", "lyrics": "words", "seed": 3, "style": "jazz", "steps": 32}
+    assert generation_info.YuE2GenerationInfo().extract(json.dumps(old))[5] == (
+        "Model: song\nSeed: 3\nSteps: 32\n\nStyle:\njazz\n\nLyrics:\nwords")

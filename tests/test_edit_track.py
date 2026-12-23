@@ -1706,6 +1706,8 @@ def test_the_song_as_it_was_is_numbered_as_the_words_the_window_shows(stand, mon
     """One line became two, so every line after them moved down by one."""
     lined(monkeypatch)
     drawn = payload(run(stand, WORDS.replace("one two four", "one two\\nfour")))
+    assert drawn["before_words"] == {"lyrics": LYRICS, "lines": LINES}
+    assert "one two\nfour" in drawn["lyrics"]
     assert drawn["lines"] == [[3, 3.36, 4.26], [4, 4.36, 4.76], [5, 4.86, 6.26], [8, 7.36, 8.26]]
     assert drawn["before"]["lines"] == [[3, 3.36, 4.76], [4, 3.36, 4.76], [5, 4.86, 6.26],
                                         [8, 7.36, 8.26]]
@@ -1720,6 +1722,9 @@ def test_the_lines_of_a_song_wait_beside_it_for_the_next_run(stand, monkeypatch,
     assert len(calls) == 2 and (tmp_path / (name + edit_track.WORDS_SUFFIX)).is_file()
     run(stand)
     assert len(calls) == 2, "read beside the song, not heard again"
+    monkeypatch.setattr(edit_track, "_aligner_at_hand", lambda settings: None)
+    assert payload(run(stand))["lines"] == LINES
+    assert len(calls) == 2
 
 
 def test_a_song_whose_lines_cannot_be_found_is_still_drawn(stand, monkeypatch):

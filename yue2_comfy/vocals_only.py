@@ -29,7 +29,7 @@ VOICE_SHARE = 0.1
 
 AUDIO_TOOLTIP = (
     "Any audio: a song from this pack, a recording loaded with Load Audio, the output of another "
-    "node. Mono and stereo at any sample rate are taken, and the voice comes back in the same shape."
+    "node. Both outputs keep the input's length, sample rate and mono or stereo channels."
 )
 
 OPTIONS_TOOLTIP = (
@@ -88,13 +88,12 @@ def voice_of(audio: dict, settings: dict, unique_id, progress, path=None) -> dic
 
 
 class YuE2VocalsOnly:
-    """A recording in, its voice out."""
+    """Split a recording into two aligned tracks in a single pass."""
 
     DESCRIPTION = (
-        "Separates the voice from a recording and outputs only the voice: the same length, sample "
-        "rate and channels, with the band taken out. It is the step 'vocals_only' in YuE2 Options "
-        "adds to a song, as a node of its own, for audio from anywhere, or for keeping a song and "
-        "its voice from one run.\n\n"
+        "Connect the full mix. 'vocals' gives the same voice as 'vocals_only' in YuE2 Options. "
+        "'instrumental' subtracts that voice from the input. Some voice may remain in the backing. "
+        "Both tracks keep the length, sample rate and channels of the recording.\n\n"
         "Uses Mel-Band RoFormer, Kimberley Jensen's vocal model, downloaded on first use into "
         "models/YuE2 (0.85 GB, MIT). A copy already on the machine, kijai's conversions included, "
         "is found and used instead."
@@ -112,8 +111,8 @@ class YuE2VocalsOnly:
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
-    RETURN_TYPES = ("AUDIO",)
-    RETURN_NAMES = ("vocals",)
+    RETURN_TYPES = ("AUDIO", "AUDIO")
+    RETURN_NAMES = ("vocals", "instrumental")
     FUNCTION = "separate"
     CATEGORY = CATEGORY
 
@@ -124,9 +123,10 @@ class YuE2VocalsOnly:
             refuse(unique_id, "No audio is connected. Join a song or a Load Audio node to 'audio'.")
         progress = NodeProgress(unique_id, title="YuE2 Vocals Only")
         vocals = voice_of(audio, resolve(options), unique_id, progress)
-        progress.finish("The voice of {:.0f} seconds of audio".format(
+        backing = audio["waveform"].detach().float().cpu() - vocals["waveform"]
+        progress.finish("Split {:.0f} seconds of audio".format(
             vocals["waveform"].shape[-1] / float(vocals["sample_rate"])))
-        return (vocals,)
+        return vocals, {"waveform": backing, "sample_rate": vocals["sample_rate"]}
 
 
 VOCALS_CLASSES = {"YuE2VocalsOnly": YuE2VocalsOnly}

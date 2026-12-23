@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sys
+from pathlib import Path
 
 PACK = "YuE2-ComfyUI"
 CATEGORY = "YuE2"
@@ -309,6 +310,19 @@ SEED_TOOLTIP = (
 """These three describe the same inputs on the plain node and on the staged ones,
 so they live here rather than in either module. A song and the score it grew from
 answer to one seed, and saying so twice in two wordings is how they stop agreeing."""
+
+
+def pack_version() -> str:
+    """Read this copy's release number, including on Python 3.10 without tomllib."""
+    try:
+        text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeError, RuntimeError):
+        return ""
+    match = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+PACK_VERSION = pack_version()
 
 
 def install_command(package: str) -> str:

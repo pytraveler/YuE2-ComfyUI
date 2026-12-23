@@ -2184,9 +2184,8 @@ class YuE2EditTrack:
                     _also(sound, song, name)
                 if place is None and "aligner" in listened:
                     place = _aligner_at_hand(settings)
-                if place is not None:
-                    timed = self._timed(place, name, keyed, history, shown, sound, rate, state,
-                                        Band(progress, top, 1.0), listened, went, settings)
+                timed = self._timed(place, name, keyed, history, shown, sound, rate, state,
+                                    Band(progress, top, 1.0), listened, went, settings)
         except InterruptedError:
             translate_interrupt()
             raise
@@ -2459,7 +2458,8 @@ class YuE2EditTrack:
         anything better. The takes are the last edit's, each a song of its own
         length, the one kept being the song itself. The song as it was comes
         numbered as the lines after the edit, which a change of words may have
-        moved (``lines.carried``). A song this run made go on, and each of its
+        moved (``lines.carried``). Keep its unmodified times in ``original_lines``
+        for exports that use the previous lyrics. A song this run made go on, and each of its
         takes, is timed as ``_went_times`` says. Each sound goes with the
         song it is -- its own bars and length, a take's being its own
         (``_after``) -- which is what says where its sections are heard.
@@ -2493,6 +2493,7 @@ class YuE2EditTrack:
             found["takes"][pick] = found["song"]
             if step.kind == "words" and found["before"] is not None:
                 edit = history[-1][0]
+                found["original_lines"] = found["before"]
                 found["before"] = [list(span) for span in lines.carried(
                     found["before"], edit.lines[0], edit.lines[1], state.lyrics, len(step.now))]
         return found
@@ -2513,8 +2514,14 @@ class YuE2EditTrack:
         if not text.strip():
             return []
         try:
-            times = self._times_of(place, label, disk, waveform, rate, text, progress, listened,
-                                   went, state, settings)
+            if place is None:
+                if not disk:
+                    return None
+                since = (went or {}).get(label, {}).get("since")
+                times = _times_read(disk, text, since, sections=_windows_of(state, text) is not None)
+            else:
+                times = self._times_of(place, label, disk, waveform, rate, text, progress, listened,
+                                       went, state, settings)
             if times is None:
                 return None
             return [[number, round(start, 3), round(stop, 3)]
@@ -2782,7 +2789,8 @@ class YuE2EditTrack:
         empty otherwise, see ``_take_gap``. After a retake or a change of words
         there is also ``before``, the song as it stood before that edit, in the
         same shape, so the list can offer it beside the takes to compare with,
-        see ``_was_facts``.
+        see ``_was_facts``. For subtitle export, ``before_words`` pairs the
+        earlier lyrics with their own line indices and times.
         """
         import dataclasses
 
@@ -2835,6 +2843,8 @@ class YuE2EditTrack:
         if not _one_take(step):
             payload["before"] = _was_facts(earlier, rate, prior, step, made,
                                            timed.get("before"), entry.get("said"), was)
+            payload["before_words"] = {"lyrics": prior.lyrics,
+                                       "lines": timed.get("original_lines", timed.get("before"))}
         return payload
 
 

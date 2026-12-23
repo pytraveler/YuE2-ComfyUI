@@ -80,12 +80,11 @@
 
 见 [YuE2 Load MIDI](#yue2-load-midi-加载-midi)。
 
-第五个节点把任意录音里的人声提出来；同样这一步在歌曲节点上也是一个开关，就是
-`YuE2 Options` 里的 `vocals_only`：
+一个节点就能把完整录音分成人声和伴奏。
 
     [YuE2 Vocals Only]
       audio  (一首歌，或者任何录音)
-      -> vocals
+      -> vocals, instrumental
 
 见 [YuE2 Vocals Only](#yue2-vocals-only-只留人声)。
 
@@ -939,14 +938,15 @@ MIDI 文件有旋律，没有词。YuE2 学习的是词和谱本来就配套的�
   `YuE2 Render Plan` 和 `YuE2 Decode Latents` 照常生成歌曲，然后只把它的人声交出去：
   长度、采样率和时间位置都不变，所以和原来那首歌对得上。`score_abc` 不受影响；关掉
   这个开关，同一个种子给出的是带伴奏的同一首歌。
-- **`YuE2 Vocals Only` 节点。** 任何音频进来 —— 本节点包唱的歌、Load Audio 读进来的
-  录音、别的节点的输出 —— 出去的是它的人声，采样率和声道数与输入时一样。接在
-  `YuE2 Generate Song` 后面，一次运行就能同时拿到歌曲和它的人声。
+- **`YuE2 Vocals Only` 节点。** 接入 Load Audio 的完整录音或 Generate Song 的完整混音
+  （关闭 `vocals_only`）。两个输出分别连接到各自的 Save Audio 节点。两条音轨都保留
+  原录音的长度、采样率和声道数。伴奏由原录音减去分离出的人声得到，可能残留少量人声。
+  导出前按原音量将两轨相加即可还原输入音频，只有浮点舍入误差。
 
       [YuE2 Vocals Only]
         audio    (一首歌，或者任何录音)
         options  (可选：download, device, keep_model_loaded)
-        -> vocals
+        -> vocals, instrumental
 
 **想要清唱（a cappella）的歌，风格里也要写上“a cappella”。** 人声来自这个种子给出
 的那首歌，而一首普通的歌，在原本是前奏和器乐间奏的地方只剩一片静音：九首流行歌里
@@ -1063,6 +1063,10 @@ ComfyUI 核心和其他任何 YuE2 节点包也都没有。
   应用编辑。要撤销，点击 `Undo last edit`，再点 `Render`。
 - **导出。** `Export selected` 将当前预览的选区下载为 16 位 PCM WAV。如果小节起点
   早于录音起点，下载的片段从录音的第一个采样点开始。
+- **同步歌词和字幕。** 点击 **Words** 旁的 **LRC** 或 **SRT**，将当前试听版本的
+  整首歌词以 UTF-8 格式保存。切换版本或选择 **As it was** 可导出对应版本的歌词和时间。
+  CPU 也可以使用已保存的逐行时间。如果只有按小节估算的位置，按钮会禁用。
+  请安装 Qwen3-ForcedAligner 并在 GPU 上点击 **Render** 来对齐歌词。导出本身无需运行模型。
 - **保存编辑。** 选好版本后点击 **Apply & Run**。如果 `audio` 输入已连接并启用，
   且节点已记住原曲，选择 **Turn off & Run** 即可关闭输入并使用已保存的原曲，连线会保留。
   **Keep on & Run** 会保留输入。种子改变或缓存为空时，歌曲可能会重新生成。
@@ -1405,6 +1409,10 @@ CC BY-NC 4.0）：它写出一份没有人声音符的乐谱，然后把它演�
 `style`、`model_name`、`steps`（INT），并提供可直接保存的可读 `text`。
 JSON 不包含模型的绝对路径。旧 latent 数据若没有记录 seed，会输出 `null`；
 字段提取节点需要已知的 seed。再次解码会保留原来演唱时的参数。
+
+JSON 和文本报告还会列出节点包版本 `pack_version`、解码器 `vae`，以及能识别出的模型层数
+`model_layers` 和磁盘上的权重格式 `weight_format`。内存中的权重压缩由 `low_vram` 单独控制。
+启动时在控制台查找 `[yue2_comfy] YuE2-ComfyUI v` 即可查看版本，加载模型前还会显示检查点信息。
 
 JSON 中的 `truncated.abc` 对应乐谱，`truncated.semantic` 对应歌曲。
 值为 `true` 表示模型发出结束标记前就已达到该阶段的 token 上限。

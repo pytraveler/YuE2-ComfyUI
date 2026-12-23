@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -74,3 +76,33 @@ def test_the_declared_version_has_a_section():
         versions = [version for version, _date in sections(name)]
         assert wanted in versions, "{} has no section for {}".format(
             name, ".".join(str(part) for part in wanted))
+
+
+def test_entry_point_logs_the_release_once_without_comfyui():
+    program = """
+import importlib.util
+import logging
+import sys
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+sys.modules["execution"] = sys.modules["server"] = None
+spec = importlib.util.spec_from_file_location("pack", "__init__.py")
+module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+assert module.NODE_CLASS_MAPPINGS
+"""
+    done = subprocess.run([sys.executable, "-S", "-c", program], cwd=ROOT, capture_output=True, text=True,
+                          check=False)
+    assert done.returncode == 0, done.stderr
+    expected = "[yue2_comfy] YuE2-ComfyUI v" + ".".join(map(str, declared()))
+    assert done.stderr.splitlines().count(expected) == 1
+
+
+def test_pack_version_is_optional_for_an_incomplete_copy(tmp_path, monkeypatch):
+    from yue2_comfy import constants
+
+    monkeypatch.setattr(constants, "__file__", str(tmp_path / "yue2_comfy" / "constants.py"))
+    assert constants.pack_version() == ""
+    for contents in (b"\xff", b'[project]\nversion = "broken"'):
+        (tmp_path / "pyproject.toml").write_bytes(contents)
+        assert constants.pack_version() == ""

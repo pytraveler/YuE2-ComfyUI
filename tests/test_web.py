@@ -1560,6 +1560,39 @@ def run_edits(script: str):
     return json.loads(done.stdout)
 
 
+@needs_node
+def test_lyric_files_use_the_rendered_take_and_preserve_the_original_line_numbers():
+    got = run_edits(r"""
+        const song = {lyrics: "[Verse]\r\nNew\r\nline\r\n\r\n[Chorus]\r\n\u041a\u043e\u0442!",
+            seconds: 62, lines: [[1, -0.02, 0.9], [2, 0.8, 2], [5, 59.999, 62.1]]};
+        const take = {index: 1, total: 60, lines: [[1, 1, 2], [2, 2, 3], [5, 5, 6]]};
+        const before = {index: -1, total: 60, lines: song.lines};
+        song.before_words = {lyrics: "[Verse]\nOld line\n[Chorus]\nOld refrain", lines: [[1, 0, 3], [3, 5, 7]]};
+        console.log(JSON.stringify([e.lyricFiles(song), e.lyricFiles(song, take), e.lyricFiles(song, before)]));
+    """)
+    song, take, before = got
+    assert song["lrc"] == "[00:00.00]New\r\n[00:00.80]line\r\n[00:02.00]\r\n[01:00.00]\u041a\u043e\u0442!\r\n"
+    assert song["srt"] == ("1\r\n00:00:00,000 --> 00:00:00,800\r\nNew\r\n\r\n"
+                           "2\r\n00:00:00,800 --> 00:00:02,000\r\nline\r\n\r\n"
+                           "3\r\n00:00:59,999 --> 00:01:02,000\r\n\u041a\u043e\u0442!\r\n\r\n")
+    assert "[00:01.00]New" in take["lrc"] and "00:00:05,000" in take["srt"]
+    assert "Old line" in before["lrc"] and "Old refrain" in before["srt"]
+    assert "New" not in before["srt"] and "[Verse]" not in before["lrc"]
+
+
+@needs_node
+def test_lyric_files_require_measured_times_and_handle_shared_starts():
+    got = run_edits(r"""
+        const song = {lyrics: "a\nb", seconds: 3602, lines: [[0, 3600, 3601], [1, 3600, 3602]]};
+        console.log(JSON.stringify([e.lyricFiles(song), e.lyricFiles(song, {index: -1, lines: song.lines}),
+            ...[null, [], [[0, NaN, 1]], [[0, 2, 1]], [[3, 1, 2]], [[0, 1, 2], [1, 0, 1]]]
+                .map(lines => e.lyricFiles(song, {index: 1, lines}))]));
+    """)
+    assert got[0]["lrc"] == "[60:00.00]a b\r\n"
+    assert got[0]["srt"] == "1\r\n01:00:00,000 --> 01:00:02,000\r\na\r\nb\r\n\r\n"
+    assert all(value is None for value in got[1:])
+
+
 def spelled(edit):
     """One of the node's edits in the shape the window holds it in; a restyle's own fields only on a restyle."""
     shape = {"op": edit.op, "bars": None if edit.bars is None else list(edit.bars),

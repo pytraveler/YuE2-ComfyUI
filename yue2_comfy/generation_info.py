@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from . import checkpoints
-from .constants import ADVANCED_CATEGORY, normalize_seed
+from .constants import ADVANCED_CATEGORY, PACK_VERSION, normalize_seed
 
 
 def encode(style, lyrics, seed, settings, score="", timing=None) -> str:
@@ -18,8 +18,12 @@ def encode(style, lyrics, seed, settings, score="", timing=None) -> str:
     data = {"format_version": 1, "lyrics": lyrics or "", "seed": None if seed is None else normalize_seed(seed),
             "style": style or "", "model_name": source.get("name", ""),
             "steps": int(settings["ode_steps"]), "settings": public, "score_abc": score or ""}
-    if source.get("title"):
-        data["model_title"] = source["title"]
+    if PACK_VERSION:
+        data["pack_version"] = PACK_VERSION
+    data["vae"] = settings.get("vae", "standard")
+    for key, field in (("title", "model_title"), ("layers", "model_layers"), ("weight_format", "weight_format")):
+        if source.get(key):
+            data[field] = source[key]
     if timing and "truncated" in timing.get("semantic", {}):
         data["truncated"] = {"abc": timing.get("abc", {}).get("truncated", False),
                              "semantic": timing["semantic"]["truncated"]}
@@ -49,7 +53,8 @@ class YuE2GenerationInfo:
     DESCRIPTION = (
         "Reads generation_info from a YuE2 singing node. Outputs the lyrics, seed, style, "
         "checkpoint name and acoustic steps used by that result, plus a readable text to save. "
-        "The original input is JSON and can be saved directly too."
+        "The text and JSON also include the pack version, VAE and, when available, "
+        "checkpoint title, layer count and file precision."
     )
 
     @classmethod
@@ -64,7 +69,13 @@ class YuE2GenerationInfo:
 
     def extract(self, generation_info):
         data = read(generation_info)
-        text = "Model: {model_name}\nSeed: {seed}\nSteps: {steps}\n\nStyle:\n{style}\n\nLyrics:\n{lyrics}".format(**data)
-        if isinstance(data.get("model_title"), str) and data["model_title"]:
-            text = "Checkpoint: " + data["model_title"] + "\n" + text
+        fields = []
+        for field, label in (("pack_version", "YuE2-ComfyUI"), ("model_title", "Checkpoint"),
+                             ("model_name", "Model"), ("weight_format", "File precision"),
+                             ("model_layers", "Layers"), ("vae", "VAE")):
+            value = data.get(field)
+            if (isinstance(value, str) and value) or (field == "model_layers" and type(value) is int):
+                fields.append("{}: {}".format(label, value))
+        fields.append("Seed: {seed}\nSteps: {steps}\n\nStyle:\n{style}\n\nLyrics:\n{lyrics}".format(**data))
+        text = "\n".join(fields)
         return (data["lyrics"], data["seed"], data["style"], data["model_name"], data["steps"], text)

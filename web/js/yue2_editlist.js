@@ -641,6 +641,58 @@ export function adapterText(edit) {
         + ", NAR " + row.nar + ")").join("; ") : "LoRA: none";
 }
 
+function twoDigits(value) {
+    return String(value).padStart(2, "0");
+}
+
+function srtTime(ms) {
+    return twoDigits(Math.floor(ms / 3600000)) + ":" + twoDigits(Math.floor(ms / 60000) % 60)
+        + ":" + twoDigits(Math.floor(ms / 1000) % 60) + "," + String(ms % 1000).padStart(3, "0");
+}
+
+function lrcTime(ms) {
+    const ticks = Math.round(ms / 10);
+    return "[" + twoDigits(Math.floor(ticks / 6000)) + ":" + twoDigits(Math.floor(ticks / 100) % 60)
+        + "." + twoDigits(ticks % 100) + "]";
+}
+
+export function lyricFiles(song, take) {
+    const before = take?.index === -1;
+    const text = before ? song?.before_words?.lyrics : song?.lyrics;
+    const spans = before ? song?.before_words?.lines : (take ? take.lines : song?.lines);
+    const end = Math.round((take?.total ?? song?.seconds) * 1000);
+    if (typeof text !== "string" || !Array.isArray(spans) || !spans.length || !Number.isFinite(end)) return null;
+    const raw = text.split(/\r\n?|\n|\v|\f|[\u001c-\u001e\u0085\u2028\u2029]/);
+    const cues = [];
+    for (const span of spans) {
+        if (!Array.isArray(span)) return null;
+        const [index, from, to] = span;
+        if (!Number.isInteger(index)) return null;
+        const line = raw[index]?.trim();
+        if (!line || !Number.isFinite(from) || !Number.isFinite(to)) return null;
+        const start = Math.max(0, Math.round(from * 1000));
+        const stop = Math.min(end, Math.round(to * 1000));
+        const last = cues.at(-1);
+        if (start >= end || stop < start || (last && start < last.start)) return null;
+        if (last && lrcTime(last.start) === lrcTime(start)) {
+            last.lines.push(line);
+            last.stop = Math.max(last.stop, stop);
+        } else {
+            if (last) last.stop = Math.min(last.stop, start);
+            cues.push({ start, stop, lines: [line] });
+        }
+    }
+    if (cues.some((cue) => cue.stop <= cue.start)) return null;
+    const lrc = [];
+    const srt = [];
+    for (const [i, cue] of cues.entries()) {
+        lrc.push(lrcTime(cue.start) + cue.lines.join(" "));
+        if ((cues[i + 1]?.start ?? end) - cue.stop >= 2000) lrc.push(lrcTime(cue.stop));
+        srt.push(String(i + 1), srtTime(cue.start) + " --> " + srtTime(cue.stop), ...cue.lines, "");
+    }
+    return { lrc: lrc.join("\r\n") + "\r\n", srt: srt.join("\r\n") + "\r\n" };
+}
+
 export function wordsFor(lines, said, takes, seed, selection = null, knobs = {}) {
     const edit = { op: "words", bars: null, seconds: null, seed,
                    takes: Math.max(1, Math.min(MAX_TAKES, takes)), take: null,

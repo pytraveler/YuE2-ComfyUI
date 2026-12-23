@@ -11,11 +11,19 @@ from yue2_comfy.vocals import runtime
 
 
 class Waveform:
-    """Stands in for a tensor: only its length is ever read by the node itself."""
+    """Track subtraction without importing torch."""
 
     def __init__(self, name, samples=48000):
         self.name = name
         self.shape = (1, 2, samples)
+
+    def detach(self):
+        return self
+
+    float = cpu = detach
+
+    def __sub__(self, other):
+        return Waveform(self.name + " minus " + other.name, self.shape[-1])
 
 
 def stub_separation(monkeypatch, found="weights.ckpt"):
@@ -56,8 +64,8 @@ def test_the_node_takes_audio_and_hands_back_vocals():
     spec = vocals_only.YuE2VocalsOnly.INPUT_TYPES()
     assert list(spec["required"]) == ["audio"]
     assert list(spec["optional"]) == ["options"]
-    assert vocals_only.YuE2VocalsOnly.RETURN_TYPES == ("AUDIO",)
-    assert vocals_only.YuE2VocalsOnly.RETURN_NAMES == ("vocals",)
+    assert vocals_only.YuE2VocalsOnly.RETURN_TYPES == ("AUDIO", "AUDIO")
+    assert vocals_only.YuE2VocalsOnly.RETURN_NAMES == ("vocals", "instrumental")
     assert nodes.NODE_CLASS_MAPPINGS["YuE2VocalsOnly"] is vocals_only.YuE2VocalsOnly
     assert nodes.NODE_DISPLAY_NAME_MAPPINGS["YuE2VocalsOnly"] == "YuE2 Vocals Only"
 
@@ -65,11 +73,26 @@ def test_the_node_takes_audio_and_hands_back_vocals():
 def test_the_node_keeps_the_rate_it_was_given_and_lets_the_model_go(monkeypatch):
     calls = stub_separation(monkeypatch)
     song = Waveform("song", 22050)
-    vocals, = vocals_only.YuE2VocalsOnly().separate({"waveform": song, "sample_rate": 22050})
+    vocals, band = vocals_only.YuE2VocalsOnly().separate({"waveform": song, "sample_rate": 22050})
+    assert band["sample_rate"] == 22050 and band["waveform"].name == "song minus voice of song"
+    assert len(calls["separate"]) == 1
     assert vocals["sample_rate"] == 22050
     assert vocals["waveform"].name == "voice of song"
     assert calls["separate"][0]["rate"] == 22050 and calls["separate"][0]["path"] == "weights.ckpt"
     assert calls["unload"] == 1
+
+
+@pytest.mark.parametrize("channels", [1, 2])
+def test_stems_sum_to_the_input_without_clipping_or_mutation(channels, monkeypatch):
+    torch = pytest.importorskip("torch")
+    song = torch.linspace(-1, 1, 302 * channels, dtype=torch.float16).reshape(2, channels, 151)
+    original = song.clone()
+    monkeypatch.setattr(vocals_only, "voice_of", lambda *args: {
+        "sample_rate": 44100, "waveform": -song.float() / 2})
+    vocals, band = vocals_only.YuE2VocalsOnly().separate({"waveform": song, "sample_rate": 44100})
+    assert torch.equal(song, original)
+    assert band["waveform"].abs().max() > 1
+    torch.testing.assert_close(vocals["waveform"] + band["waveform"], original.float())
 
 
 def test_keep_model_loaded_keeps_the_separator(monkeypatch):

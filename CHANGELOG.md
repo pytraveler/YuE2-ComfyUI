@@ -7,6 +7,21 @@ the same thing; the release workflow refuses a tag that disagrees with
 `pyproject.toml`, or one that either changelog has no section for. The section it
 finds is published as the release notes, English above Russian.
 
+## 0.24.0 - 2026-12-23
+
+- **YuE2 Vocals Only** now returns the backing on a second output,
+  `instrumental`. Connect the full mix. Existing `vocals` connections stay
+  in place and the separator runs once.
+- **Edit Track** exports synced lyrics (LRC) and subtitles (SRT) from the
+  Words panel. Files follow the full version you are listening to, including
+  **As it was**. The buttons require measured line times.
+- **Generation Info** includes the pack version, VAE and, when available,
+  layer count and file precision in JSON and text. Existing outputs keep
+  their order. The console logs the pack version at startup and the selected
+  checkpoint details before loading the model.
+
+Restart ComfyUI and refresh the browser after updating.
+
 ## 0.23.0 - 2026-12-19
 
 - **Smart Replace** checks uncertain word boundaries on short clips and

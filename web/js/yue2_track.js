@@ -1150,7 +1150,7 @@ class TrackWindow {
         panel.addEventListener("keydown", (event) => {
             if (event.key !== " " && event.code !== "Space") return;
             if (typing(event.target) || event.target === this.loopButton
-                || event.target === this.exportButton) return;
+                || event.target === this.exportButton || event.target.closest(".yue2-t-wordhead")) return;
             event.preventDefault();
             this.togglePlay();
         });
@@ -2102,7 +2102,22 @@ class TrackWindow {
         }
         this.words.hidden = false;
         this.split.hidden = false;
-        this.words.appendChild(element("div", "yue2-t-wordhead", "Words"));
+        const head = element("div", "yue2-t-wordhead");
+        head.appendChild(element("span", "yue2-t-grow", "Words"));
+        const take = this.shownTake();
+        const files = list.lyricFiles(this.payload, take);
+        for (const format of ["lrc", "srt"]) {
+            const button = element("button", "yue2-t-small", format.toUpperCase());
+            button.type = "button";
+            button.disabled = !files;
+            button.title = files
+                ? "Download " + (format === "lrc" ? "synced lyrics" : "subtitles")
+                    + " for the entire version on the track, including its current take."
+                : "No saved line times for this version. Render on GPU with Qwen3-ForcedAligner installed.";
+            button.addEventListener("click", () => this.exportLyrics(format, files[format]));
+            head.appendChild(button);
+        }
+        this.words.appendChild(head);
         if (this.breaking) this.words.appendChild(this.breakBox());
         if (this.restyling) this.words.appendChild(this.styleBox());
         const raw = this.rawLines();
@@ -3708,6 +3723,17 @@ class TrackWindow {
         }
     }
 
+    exportLyrics(format, text) {
+        const link = document.createElement("a");
+        const name = this.songEntry()?.filename || "YuE2.wav";
+        link.download = name.replace(/\.wav$/i, "") + "." + format;
+        link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    }
+
     exportPick() {
         if (this.exportButton.disabled) return;
         const query = new URLSearchParams({
@@ -4185,7 +4211,7 @@ const STYLE = `
     color: var(--descrip-text, #aaa); background: rgba(0, 0, 0, 0.14); border-radius: 6px;
     padding: 6px 10px; border: 1px solid var(--border-color, #4e4e4e); }
 .yue2-t-wordhead { font-size: 12px; font-weight: 600; color: var(--input-text, #ddd);
-    margin-bottom: 4px; }
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; }
 .yue2-t-words:has(.yue2-lora-inline:not([hidden])) {
     flex-basis: 400px; flex-shrink: 0; min-width: 360px; }
 .yue2-t-tag { color: #9CC4E0; margin-top: 6px; border-left: 2px solid transparent;

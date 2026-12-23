@@ -80,12 +80,11 @@ words included:
 
 See [YuE2 Load MIDI](#yue2-load-midi).
 
-A fifth node takes the voice out of any recording, and the same step is a
-switch on the song nodes, `vocals_only` in `YuE2 Options`:
+Split a full recording into vocals and backing with one node.
 
     [YuE2 Vocals Only]
       audio  (a song, or any recording)
-      -> vocals
+      -> vocals, instrumental
 
 See [YuE2 Vocals Only](#yue2-vocals-only).
 
@@ -1147,15 +1146,17 @@ voice is taken out of the finished mix. That comes two ways:
   hand on only its voice: the same length and rate and the same timing, so it
   lines up with the song it came from. `score_abc` is untouched, and with the
   switch off the same seed gives the same song with its accompaniment.
-- **The `YuE2 Vocals Only` node.** Any audio in -- a song from this pack, a
-  recording from Load Audio, the output of another node -- and its voice out,
-  at the rate and in the channels it arrived with. Placed after
-  `YuE2 Generate Song`, it gives the song and its voice from one run.
+- **The `YuE2 Vocals Only` node.** Connect the full mix from Load Audio
+  or Generate Song with `vocals_only` off. Connect each output to its own
+  Save Audio node. Both tracks keep the length, sample rate and channels
+  of the input. The node subtracts the estimated vocals from the mix to
+  get the backing. Some voice may remain. Adding the two tracks at unity
+  gain recovers the input before any clipping or rounding on export.
 
       [YuE2 Vocals Only]
         audio    (a song, or any recording)
         options  (optional: download, device, keep_model_loaded)
-        -> vocals
+        -> vocals, instrumental
 
 **For an a cappella song, write "a cappella" in the style as well.** The voice
 comes from the song the seed gives, and an ordinary song keeps silence where
@@ -1303,6 +1304,12 @@ each side. Select **As it was** to compare with the original.*
 - **Exporting.** `Export selected` downloads the selected part of the track
   on screen as a 16-bit PCM WAV. For a bar that starts before the recording,
   the download begins at the first audio sample.
+- **Synced lyrics and subtitles.** Click **LRC** or **SRT** beside **Words**
+  to save a UTF-8 file for the entire version you are listening to. Switch
+  takes or choose **As it was** to export the earlier words and timing.
+  The editor can reuse saved line times even on CPU. With only estimated
+  bar positions the buttons stay disabled. To measure line times, render
+  on GPU with Qwen3-ForcedAligner installed. Exporting itself runs no models.
 - **Save the edit.** Choose a take and click **Apply & Run**. If the
   `audio` input is connected and on, and the node remembers the original,
   choose **Turn off & Run** to edit that saved song. The cable stays connected.
@@ -1752,6 +1759,12 @@ under `YuE2/Advanced` for separate `lyrics`, `seed` (INT), `style`, `model_name`
 `steps` (INT) and readable `text` outputs. Absolute model paths are omitted.
 Old latent data without a recorded seed exports `null`; the field extractor
 requires a known seed. Decoding again keeps the original singing parameters.
+
+The JSON and text report include `pack_version`, `vae` and, when detected,
+`model_layers` and `weight_format`. The latter describes the file on disk.
+The `low_vram` switch controls packing in memory separately. To check which
+copy is running, look for `[yue2_comfy] YuE2-ComfyUI v` at startup and the
+checkpoint summary before loading.
 
 Check `truncated.abc` for the score and `truncated.semantic` for the song.
 A value of `true` means that stage ran out of tokens before the model
